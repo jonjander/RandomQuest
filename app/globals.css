@@ -469,10 +469,10 @@ h1, h2, h3 { margin: 0 0 8px; color: var(--gold); font-weight: 700; text-shadow:
 .start-btn { min-width: 220px; color: var(--gold); }
 
 @media (max-width: 860px) {
-  .icon-dock { gap: 4px; padding: 6px; }
-  .icon-btn { width: 40px; height: 40px; min-height: 40px; padding: 3px; }
-  .icon-btn .glyph { width: 28px; height: 28px; }
-  .menu-panel { bottom: 100px; max-height: 58%; padding: 10px 52px 10px 10px; }
+  .icon-dock { flex-wrap: nowrap; gap: 3px; padding: 6px 4px; }
+  .icon-btn { width: 36px; height: 36px; min-height: 36px; padding: 3px; flex: 0 0 auto; }
+  .icon-btn .glyph { width: 26px; height: 26px; }
+  .menu-panel { bottom: 60px; max-height: 58%; padding: 10px 52px 10px 10px; }
   .inventory { grid-template-columns: 1fr; gap: 8px; }
   .paperdoll { grid-template-columns: 1fr 1fr; }
   .bag-grid { grid-template-columns: repeat(6, 40px); gap: 4px; padding: 6px; }
