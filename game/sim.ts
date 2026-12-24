@@ -135,8 +135,9 @@ function rememberExplored(sim: Sim): void {
   revealAround(sim.explored, hero(sim).x, hero(sim).y);
   const after = countExplored(sim.explored);
   sim.save.explored = packExplored(sim.explored);
-  if (after >= before + 12) {
-    pushLog(sim, `${hero(sim).name} walks farther, and more of the hidden country comes into view.`);
+  const travelLine = `${hero(sim).name} walks farther, and more of the hidden country comes into view.`;
+  if (after >= before + 12 && sim.save.log[0] !== travelLine) {
+    pushLog(sim, travelLine);
   }
   noteFoundVillages(sim);
 }
@@ -265,6 +266,7 @@ function chaseStep(sim: Sim, actor: MonsterActor): void {
   const here = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
   for (const option of options) {
     if (!monsterGround(sim.world, option.x, option.y)) continue;
+    if (option.x === h.x && option.y === h.y) continue;
     if (occupiedByMonster(sim, option.x, option.y, actor.key)) continue;
     const dist = Math.abs(option.x - h.x) + Math.abs(option.y - h.y);
     if (dist > here) continue;
@@ -289,12 +291,27 @@ function chaseSeenHero(sim: Sim): void {
   keepMonstersWild(sim.world, sim.monsters);
 }
 
+function adjacentThreat(sim: Sim): MonsterActor | null {
+  const h = hero(sim);
+  let best: MonsterActor | null = null;
+  let bestDist = Infinity;
+  for (const actor of sim.monsters) {
+    if (!actor.alive || !adjacent(h, actor)) continue;
+    if (!monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y) && (actor.x !== h.x || actor.y !== h.y)) continue;
+    const dist = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
+    if (dist >= bestDist) continue;
+    best = actor;
+    bestDist = dist;
+  }
+  return best;
+}
+
 function engageAdjacent(sim: Sim): void {
   if (sim.mode !== "explore" && sim.mode !== "returning") return;
   const h = hero(sim);
   if (villageDistance(sim.world, h.x, h.y) <= 14 || inVillage(sim.world, h.x, h.y)) return;
-  const foe = foeWithin(sim, 1);
-  if (foe && adjacent(h, foe)) beginCombat(sim, foe);
+  const foe = adjacentThreat(sim);
+  if (foe) beginCombat(sim, foe);
 }
 
 export function createSim(save: SaveBlob): Sim {
@@ -619,7 +636,8 @@ function breakPace(sim: Sim, step: { x: number; y: number }): { x: number; y: nu
   const c = trail[trail.length - 3]!;
   const d = trail[trail.length - 4]!;
   const pacing = a.x === c.x && a.y === c.y && b.x === d.x && b.y === d.y;
-  if (!pacing) return step;
+  const looping = trail.length >= 8 && recentUnique(sim, 8) < 4;
+  if (!pacing && !looping) return step;
   let best: { x: number; y: number; score: number } | null = null;
   for (const [dx, dy] of STEP_DIRS) {
     const nx = h.x + dx;
@@ -1050,8 +1068,8 @@ function explore(sim: Sim): void {
     } else pushLog(sim, `${h.name} heads for the village because the bag is full.`);
     return;
   }
-  const nearby = foeWithin(sim, 4);
-  if (nearby && adjacent(h, nearby) && villageDistance(sim.world, h.x, h.y) > 14) {
+  const nearby = adjacentThreat(sim);
+  if (nearby && villageDistance(sim.world, h.x, h.y) > 14) {
     beginCombat(sim, nearby);
     return;
   }
