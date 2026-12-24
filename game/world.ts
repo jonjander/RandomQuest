@@ -143,15 +143,24 @@ export function treeKind(seed: number, x: number, y: number): number {
   return (x * 13 + y * 7 + seed) % 4;
 }
 
+function hostsTree(tile: number): boolean {
+  return tile === 0 || tile === 1 || tile === 2;
+}
+
 export function hasTree(world: WorldMap, x: number, y: number): boolean {
   const tile = tileAt(world, x, y);
-  if (tile === 1) return (x + y + world.seed) % 5 !== 0;
-  if (tile === 2) return (x * 3 + y + world.seed) % 4 === 0;
-  if (tile === 0) return (x * 5 + y * 9 + world.seed) % 11 === 0;
   if (tile === 10) {
     return (x === 47 && y === 47) || (x === 49 && y === 47) || (x === 47 && y === 49) || (x === 49 && y === 49);
   }
-  return false;
+  if (!hostsTree(tile)) return false;
+  const spacing = tile === 1 ? 3 : tile === 2 ? 4 : 6;
+  const cellX = Math.floor(x / spacing);
+  const cellY = Math.floor(y / spacing);
+  const pick = Math.abs((cellX * 374761 + cellY * 668265 + world.seed * 91) | 0);
+  const anchorX = cellX * spacing + (pick % spacing);
+  const anchorY = cellY * spacing + (Math.floor(pick / spacing) % spacing);
+  if (x !== anchorX || y !== anchorY) return false;
+  return hostsTree(tileAt(world, anchorX, anchorY));
 }
 
 export function villageDistance(x: number, y: number): number {
