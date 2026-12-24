@@ -58,6 +58,13 @@ export type BattleView = {
   holdUntil: number;
 };
 
+export type FxKind = "hit" | "hurt" | "spell" | "poison" | "loot" | "gold" | "heal" | "level" | "quest" | "retreat";
+
+export type FxCue = {
+  kind: FxKind;
+  at: number;
+};
+
 export type Sim = {
   save: SaveBlob;
   world: WorldMap;
@@ -69,6 +76,7 @@ export type Sim = {
   battle: BattleView | null;
   tick: number;
   flash: string;
+  fx: FxCue[];
   houseTarget: { x: number; y: number } | null;
   houseUntil: number;
   enteredHouse: boolean;
@@ -81,6 +89,7 @@ export type Sim = {
   questPatience: number;
 };
 
+export const BAG_CAPACITY = 12;
 const TRAIL_LIMIT = 36;
 const STEP_DIRS = [
   [1, 0],
@@ -93,6 +102,18 @@ function pushLog(sim: Sim, line: string): void {
   sim.save.log.unshift(line);
   sim.save.log = sim.save.log.slice(0, 200);
   sim.flash = line;
+}
+
+function cue(sim: Sim, kind: FxKind): void {
+  const now = Date.now();
+  const last = sim.fx[sim.fx.length - 1];
+  if (last && last.kind === kind && now - last.at < 180) return;
+  sim.fx.push({ kind, at: now });
+  if (sim.fx.length > 8) sim.fx.splice(0, sim.fx.length - 8);
+}
+
+function cueQuest(sim: Sim, lines: string[]): void {
+  if (lines.length > 0) cue(sim, "quest");
 }
 
 function noteBattle(sim: Sim, title: string, line: string): void {
@@ -213,6 +234,7 @@ export function createSim(save: SaveBlob): Sim {
     battle: null,
     tick: 0,
     flash: "",
+    fx: [],
     houseTarget: null,
     houseUntil: 0,
     enteredHouse: false,
@@ -354,7 +376,7 @@ function frontierGoals(sim: Sim): Array<{ x: number; y: number; dist: number }> 
   qd[tail] = 0;
   tail += 1;
   const goals: Array<{ x: number; y: number; dist: number }> = [];
-  while (head < tail && goals.length < 18) {
+  while (head < tail && goals.length < 36) {
     const cx = qx[head]!;
     const cy = qy[head]!;
     const dist = qd[head]!;
@@ -362,7 +384,7 @@ function frontierGoals(sim: Sim): Array<{ x: number; y: number; dist: number }> 
     if (dist > 0 && isFrontier(sim.explored, cx, cy) && walkable(sim.world, cx, cy)) {
       goals.push({ x: cx, y: cy, dist });
     }
-    if (dist >= 40) continue;
+    if (dist >= 56) continue;
     for (const [dx, dy] of STEP_DIRS) {
       const nx = cx + dx;
       const ny = cy + dy;
@@ -386,7 +408,9 @@ function pickWanderGoal(sim: Sim): { x: number; y: number } {
   const goals = frontierGoals(sim);
   if (goals.length > 0) {
     const leavingVillage = sim.leavingVillage || villageDistance(h.x, h.y) <= 18;
-    const scored = goals.map((goal) => {
+    const open = goals.filter((goal) => villageDistance(goal.x, goal.y) >= 18 && !inVillage(sim.world, goal.x, goal.y));
+    const source = open.length > 0 ? open : goals;
+    const scored = source.map((goal) => {
       const fog = fogScore(sim.explored, goal.x, goal.y);
       const outward = leavingVillage ? villageDistance(goal.x, goal.y) * 1.4 : 0;
       const score = fog * 4 + outward - goal.dist * (looping ? 0.08 : 0.32) - trailHits(sim, goal.x, goal.y) * 6 + rng() * 16;
@@ -394,7 +418,7 @@ function pickWanderGoal(sim: Sim): { x: number; y: number } {
     });
     scored.sort((a, b) => b.score - a.score);
     const pool = leavingVillage
-      ? scored.filter((goal) => villageDistance(goal.x, goal.y) >= 24)
+      ? scored.filter((goal) => villageDistance(goal.x, goal.y) >= Math.max(26, villageDistance(h.x, h.y) + 8))
       : scored;
     const choices = (pool.length > 0 ? pool : scored).slice(0, Math.min(3, (pool.length > 0 ? pool : scored).length));
     const picked = choices[Math.floor(rng() * choices.length)]!;
@@ -411,11 +435,36 @@ function pickWanderGoal(sim: Sim): { x: number; y: number } {
   return { x: h.x, y: h.y };
 }
 
+function pathCrossesVillage(world: WorldMap, x: number, y: number, tx: number, ty: number): boolean {
+  let cx = x;
+  let cy = y;
+  for (let i = 0; i < 140; i++) {
+    if (cx === tx && cy === ty) return false;
+    const step = stepToward(world, cx, cy, tx, ty);
+    if (step.x === cx && step.y === cy) return false;
+    cx = step.x;
+    cy = step.y;
+    if (inVillage(world, cx, cy) || villageDistance(cx, cy) <= 12) return true;
+  }
+  return false;
+}
+
+function stepQuest(sim: Sim, tx: number, ty: number): boolean {
+  const h = hero(sim);
+  if (pathCrossesVillage(sim.world, h.x, h.y, tx, ty)) return false;
+  const step = stepToward(sim.world, h.x, h.y, tx, ty);
+  if (step.x === h.x && step.y === h.y) return false;
+  if ((inVillage(sim.world, step.x, step.y) || villageDistance(step.x, step.y) <= 16) && villageDistance(h.x, h.y) > 16) return false;
+  h.x = step.x;
+  h.y = step.y;
+  return true;
+}
+
 function wanderExplore(sim: Sim): void {
   const h = hero(sim);
   const goal = sim.wanderGoal;
   const arrived = Boolean(goal && h.x === goal.x && h.y === goal.y);
-  const staleFog = Boolean(goal && fogScore(sim.explored, goal.x, goal.y) === 0 && countExplored(sim.explored) < MAP_SIZE * MAP_SIZE);
+  const staleFog = Boolean(goal && sim.wanderAge > 8 && fogScore(sim.explored, goal.x, goal.y) === 0 && countExplored(sim.explored) < MAP_SIZE * MAP_SIZE);
   if (!goal || arrived || sim.wanderAge > 28 || staleFog) {
     sim.wanderGoal = pickWanderGoal(sim);
     sim.wanderAge = 0;
@@ -439,6 +488,21 @@ function wanderExplore(sim: Sim): void {
     }
     if (best) step = best;
     sim.wanderGoal = null;
+  }
+  const here = villageDistance(h.x, h.y);
+  if (sim.leavingVillage && !inVillage(sim.world, h.x, h.y) && !isInsideHouse(sim.world, h.x, h.y) && villageDistance(step.x, step.y) < here) {
+    const rng = rngFrom(sim.save.worldSeed, `out:${sim.tick}:${h.x}:${h.y}`);
+    let best: { x: number; y: number; score: number } | null = null;
+    for (const [dx, dy] of STEP_DIRS) {
+      const nx = h.x + dx;
+      const ny = h.y + dy;
+      if (!walkable(sim.world, nx, ny)) continue;
+      const outward = villageDistance(nx, ny);
+      if (outward < here) continue;
+      const score = outward * 4 + fogScore(sim.explored, nx, ny) * 3 - trailHits(sim, nx, ny) * 6 + rng() * 4;
+      if (!best || score > best.score) best = { x: nx, y: ny, score };
+    }
+    if (best) step = best;
   }
   sim.lastDx = step.x - h.x;
   sim.lastDy = step.y - h.y;
@@ -483,6 +547,7 @@ function grantXp(sim: Sim, amount: number): void {
     refreshVitals(h);
     h.hp = h.maxHp;
     h.mp = h.maxMp;
+    cue(sim, "level");
     pushLog(sim, `${h.name} reaches level ${h.level}.`);
   }
 }
@@ -540,6 +605,8 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
     parts.push(`1x ${extra.name}`);
   }
   h.gold += def.gold;
+  cue(sim, "loot");
+  if (def.gold > 0) cue(sim, "gold");
   if (drop.kind === "weapon" && drop.power > (getCatalog().itemById.get(h.weaponId)?.power ?? 0)) {
     h.weaponId = drop.id;
     pushLog(sim, `${h.name} picks up ${drop.name}.`);
@@ -554,8 +621,12 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   }
   pushLog(sim, fallLine);
   pushLog(sim, lootLine);
-  for (const line of noteKill(sim.save, def.id)) pushLog(sim, line);
-  for (const line of noteFetch(sim.save, h.x, h.y)) pushLog(sim, line);
+  const killNotes = noteKill(sim.save, def.id);
+  const fetchNotes = noteFetch(sim.save, h.x, h.y);
+  for (const line of killNotes) pushLog(sim, line);
+  for (const line of fetchNotes) pushLog(sim, line);
+  cueQuest(sim, killNotes);
+  cueQuest(sim, fetchNotes);
   sim.mode = "explore";
   sim.targetKey = null;
   sim.turn = null;
@@ -569,6 +640,7 @@ function wound(sim: Sim, amount: number): void {
     sim.targetKey = null;
     sim.turn = null;
     if (sim.battle) sim.battle = { ...sim.battle, holdUntil: sim.tick + 8 };
+    cue(sim, "retreat");
     pushLog(sim, `${h.name} is weakened and turns back toward the village.`);
   }
 }
@@ -584,6 +656,7 @@ function castOrStrike(sim: Sim, actor: MonsterActor): number {
       const spellLine = `${h.name} casts ${spell.name} at ${monsterDef(actor).name}.`;
       if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turn-based battle" : "Battle in the world", spellLine);
       else pushLog(sim, spellLine);
+      cue(sim, "spell");
       return spell.power + Math.floor(h.attributes.arcana / 2) + Math.floor(h.attributes.faith / 3);
     }
   }
@@ -597,6 +670,7 @@ function castOrStrike(sim: Sim, actor: MonsterActor): number {
       const poisonLine = `${h.name} coats the weapon with ${poison.name}.`;
       if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turn-based battle" : "Battle in the world", poisonLine);
       else pushLog(sim, poisonLine);
+      cue(sim, "poison");
     }
   }
   return weaponPower(h) + (h.classId === "warrior" ? 2 : 0);
@@ -624,6 +698,7 @@ function resolveDirect(sim: Sim): void {
     "Battle in the world",
     `${h.name} hits ${def.name} for ${dmg} damage. The foe drops from ${before} to ${Math.max(0, actor.hp)} health.`,
   );
+  cue(sim, "hit");
   if (actor.hp <= 0) {
     finishKill(sim, actor);
     return;
@@ -633,10 +708,12 @@ function resolveDirect(sim: Sim): void {
   if (def.poison && rngFrom(sim.save.worldSeed, `poison:${sim.tick}`)() > 0.6) {
     h.poisoned = 3;
     noteBattle(sim, "Battle in the world", `${def.name} poisons ${h.name}. The poison lasts three breaths.`);
+    cue(sim, "poison");
   }
   const hpBefore = h.hp;
   wound(sim, incoming);
   if (sim.mode === "direct") {
+    cue(sim, "hurt");
     noteBattle(
       sim,
       "Battle in the world",
@@ -662,6 +739,7 @@ function resolveTurn(sim: Sim): void {
   const strike = `Round ${turn.round}: ${h.name} attacks ${def.name} for ${dmg} damage. The foe has ${Math.max(0, turn.foeHp)} health left, down from ${foeBefore}.`;
   turn.lines.push(strike);
   noteBattle(sim, "Turn-based battle", strike);
+  cue(sim, "hit");
   if (turn.foeHp <= 0) {
     turn.lines.push(`${def.name} is defeated.`);
     turn.done = true;
@@ -675,10 +753,12 @@ function resolveTurn(sim: Sim): void {
   const reply = `${def.name} answers for ${incoming} damage. ${h.name} has ${h.hp} health left, down from ${heroBefore}.`;
   turn.lines.push(reply);
   noteBattle(sim, "Turn-based battle", reply);
+  cue(sim, "hurt");
   turn.lines = turn.lines.slice(-8);
   turn.round += 1;
   if (h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
     const flee = `${h.name} breaks off and flees toward the village.`;
+    cue(sim, "retreat");
     noteBattle(sim, "Turn-based battle", flee);
     if (sim.battle) sim.battle.holdUntil = sim.tick + 8;
     sim.mode = "returning";
@@ -697,29 +777,65 @@ function drinkIfNeeded(sim: Sim): void {
   if (potion.qty <= 0) h.inventory = h.inventory.filter((slot) => slot.qty > 0);
   h.hp = Math.min(h.maxHp, h.hp + 10 + h.level * 2);
   h.mp = Math.min(h.maxMp, h.mp + 6);
+  cue(sim, "heal");
   pushLog(sim, `${h.name} drinks a potion.`);
+}
+
+function mergeInventory(h: Hero): void {
+  const merged: Hero["inventory"] = [];
+  for (const slot of h.inventory) {
+    if (slot.qty <= 0) continue;
+    const existing = merged.find((entry) => entry.itemId === slot.itemId);
+    if (existing) existing.qty += slot.qty;
+    else merged.push({ itemId: slot.itemId, qty: slot.qty });
+  }
+  h.inventory = merged;
 }
 
 function villageTurn(sim: Sim): void {
   const h = hero(sim);
   const catalog = getCatalog();
+  mergeInventory(h);
   let sold = 0;
   let earned = 0;
+  let potionsKept = 0;
   h.inventory = h.inventory.filter((slot) => {
     const item = catalog.itemById.get(slot.itemId);
     if (!item) return false;
     if (slot.itemId === h.weaponId || slot.itemId === h.armorId) return true;
     if (questItemIds(sim.save).has(slot.itemId)) return true;
-    if (item.kind === "potion" && slot.qty <= 2) return true;
+    if (item.kind === "potion" && potionsKept < 3) {
+      const keep = Math.min(slot.qty, 3 - potionsKept);
+      potionsKept += keep;
+      if (keep < slot.qty) {
+        sold += slot.qty - keep;
+        earned += item.value * (slot.qty - keep);
+        slot.qty = keep;
+      }
+      return keep > 0;
+    }
     sold += slot.qty;
     earned += item.value * slot.qty;
     return false;
   });
   h.gold += earned;
   const potion = catalog.items.find((item) => item.kind === "potion" && item.level <= h.level + 2) ?? catalog.itemById.get(3001)!;
-  while (h.gold >= potion.value && (h.inventory.find((slot) => slot.itemId === potion.id)?.qty ?? 0) < 3) {
+  while (
+    (h.inventory.some((slot) => slot.itemId === potion.id) || h.inventory.length < BAG_CAPACITY - 1)
+    && h.gold >= potion.value
+    && (h.inventory.find((slot) => slot.itemId === potion.id)?.qty ?? 0) < 3
+  ) {
     h.gold -= potion.value;
     addItem(h, potion.id, 1);
+  }
+  while (h.inventory.length > BAG_CAPACITY - 2) {
+    const extra = h.inventory.find((slot) => slot.itemId !== h.weaponId && slot.itemId !== h.armorId && !questItemIds(sim.save).has(slot.itemId));
+    if (!extra) break;
+    const item = catalog.itemById.get(extra.itemId);
+    extra.qty -= 1;
+    sold += 1;
+    h.gold += item?.value ?? 0;
+    if (extra.qty <= 0) h.inventory = h.inventory.filter((slot) => slot.qty > 0);
   }
   const upgrade = catalog.weapons
     .filter((weapon) => weapon.level <= h.level + 1 && weapon.value <= h.gold)
@@ -733,9 +849,17 @@ function villageTurn(sim: Sim): void {
   h.mp = h.maxMp;
   h.poisoned = 0;
   h.villageVisits += 1;
+  cue(sim, "heal");
+  if (earned > 0) cue(sim, "gold");
   pushLog(sim, `The village heals ${h.name}. Sold ${sold} goods for ${earned} gold.`);
-  for (const line of turnInQuests(sim.save)) pushLog(sim, line);
-  for (const line of offerQuests(sim.save, sim.world, sim.monsters)) pushLog(sim, line);
+  const turnedIn = turnInQuests(sim.save);
+  const offered = offerQuests(sim.save, sim.world, sim.monsters);
+  for (const line of turnedIn) pushLog(sim, line);
+  for (const line of offered) pushLog(sim, line);
+  cueQuest(sim, turnedIn);
+  cueQuest(sim, offered);
+  if (turnedIn.some((line) => line.includes(" gold"))) cue(sim, "gold");
+  if (turnedIn.some((line) => line.includes("rewards") && !line.includes(" gold"))) cue(sim, "loot");
   sim.mode = "explore";
   sim.leavingVillage = true;
   sim.wanderGoal = null;
@@ -774,42 +898,47 @@ function explore(sim: Sim): void {
     h.poisoned -= 1;
     h.hp = Math.max(1, h.hp - 1);
   }
-  for (const line of noteFetch(sim.save, h.x, h.y)) pushLog(sim, line);
+  const fetchNotes = noteFetch(sim.save, h.x, h.y);
+  for (const line of fetchNotes) pushLog(sim, line);
+  cueQuest(sim, fetchNotes);
   if (visitHouse(sim)) return;
   const needsHeal = h.hp <= Math.max(4, Math.floor(h.maxHp * 0.45)) || (h.poisoned > 0 && h.hp < h.maxHp * 0.55);
-  const needsTrade = h.inventory.length > 10;
+  const bagFull = h.inventory.length >= BAG_CAPACITY;
   const needsTurnIn = readyToTurnIn(sim.save);
-  if (needsHeal || needsTrade || needsTurnIn) {
+  if (needsHeal || bagFull || needsTurnIn) {
     sim.mode = "returning";
     if (needsTurnIn) pushLog(sim, `${h.name} heads for the village to turn in a quest.`);
-    else if (needsHeal) pushLog(sim, `${h.name} heads for the village to heal.`);
-    else pushLog(sim, `${h.name} heads for the village to trade.`);
+    else if (needsHeal) {
+      cue(sim, "retreat");
+      pushLog(sim, `${h.name} heads for the village to heal.`);
+    } else pushLog(sim, `${h.name} heads for the village because the bag is full.`);
     return;
   }
-  const killTarget = activeKillTarget(sim.save);
-  const cache = activeFetchCache(sim.save);
   const nearby = foeWithin(sim, 4);
-  if (nearby && adjacent(h, nearby)) {
+  if (nearby && adjacent(h, nearby) && villageDistance(h.x, h.y) > 14) {
     beginCombat(sim, nearby);
     return;
   }
+  if (inVillage(sim.world, h.x, h.y) || villageDistance(h.x, h.y) <= 16) sim.leavingVillage = true;
   if (sim.leavingVillage) {
-    if (villageDistance(h.x, h.y) > 18) sim.leavingVillage = false;
+    if (villageDistance(h.x, h.y) > 22) sim.leavingVillage = false;
     else {
       wanderExplore(sim);
       return;
     }
   }
+  if (sim.trail.length >= 12 && recentUnique(sim, 12) < 6) {
+    sim.wanderGoal = null;
+    wanderExplore(sim);
+    return;
+  }
+  const killTarget = activeKillTarget(sim.save);
+  const cache = activeFetchCache(sim.save);
   sim.questPatience += 1;
   const pursueQuest = sim.questPatience > 90;
   if (cache) {
     const cacheDist = Math.abs(cache.x - h.x) + Math.abs(cache.y - h.y);
-    if (cacheDist <= 8 || pursueQuest) {
-      const step = stepToward(sim.world, h.x, h.y, cache.x, cache.y);
-      h.x = step.x;
-      h.y = step.y;
-      return;
-    }
+    if ((cacheDist <= 8 || pursueQuest) && stepQuest(sim, cache.x, cache.y)) return;
   }
   if (killTarget !== null) {
     const foe = pickHuntTarget(sim);
@@ -820,16 +949,10 @@ function explore(sim: Sim): void {
           beginCombat(sim, foe);
           return;
         }
-        const step = stepToward(sim.world, h.x, h.y, foe.x, foe.y);
-        h.x = step.x;
-        h.y = step.y;
-        return;
+        if (stepQuest(sim, foe.x, foe.y)) return;
       }
     }
-  } else if (nearby) {
-    const step = stepToward(sim.world, h.x, h.y, nearby.x, nearby.y);
-    h.x = step.x;
-    h.y = step.y;
+  } else if (nearby && stepQuest(sim, nearby.x, nearby.y)) {
     return;
   }
   wanderExplore(sim);
@@ -886,8 +1009,11 @@ export function stepSim(sim: Sim): void {
   else explore(sim);
   rememberTrail(sim);
   rememberExplored(sim);
+  sim.fx = sim.fx.filter((entry) => Date.now() - entry.at < 1800);
   if (sim.mode !== "village") {
-    for (const line of noteFetch(sim.save, sim.save.hero.x, sim.save.hero.y)) pushLog(sim, line);
+    const fetchNotes = noteFetch(sim.save, sim.save.hero.x, sim.save.hero.y);
+    for (const line of fetchNotes) pushLog(sim, line);
+    cueQuest(sim, fetchNotes);
   }
   if (sim.battle && sim.battle.holdUntil > 0 && sim.tick >= sim.battle.holdUntil && sim.mode !== "direct" && sim.mode !== "turns") {
     sim.battle = null;

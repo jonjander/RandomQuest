@@ -7,14 +7,14 @@ import { ATTRIBUTE_SV, CLASS_SV, DEBUFFS, KIND_SV, RACE_SV, RARITY_SV } from "@/
 import { countExplored } from "@/game/fog";
 import { drawEmptySlot, drawFullMap, drawItemIcon, drawMenuIcon, drawMinimap, drawWorld, type MapCamera } from "@/game/render";
 import { loadLocalSave, localLeaderboard, writeLocalSave, type LeaderRow } from "@/game/save";
-import { createSim, modeLabel, placeLabel, stepSim, type Sim } from "@/game/sim";
+import { BAG_CAPACITY, createSim, modeLabel, placeLabel, stepSim, type Sim } from "@/game/sim";
 import { isInsideHouse } from "@/game/world";
 import { ATTRIBUTE_IDS, type Attributes, type ClassId, type ItemDef, type RaceId, type SaveBlob } from "@/game/types";
 import { formatXp, levelFromXp } from "@/game/xp";
 
 const RACES = Object.keys(RACE_SV) as RaceId[];
 const CLASSES = Object.keys(CLASS_SV) as ClassId[];
-const BAG_SLOTS = 12;
+const BAG_SLOTS = BAG_CAPACITY;
 
 type Panel = "stats" | "log" | "inventory" | "map" | "board" | "quests" | "level" | "attrs" | "minimap" | "battle";
 
@@ -83,7 +83,7 @@ function ItemIcon({
       data-item={item?.id ?? ""}
       data-equipped={equipped ? "yes" : "no"}
     >
-      <canvas ref={ref} width={32} height={32} />
+      <canvas ref={ref} width={96} height={96} />
       {qty && qty > 1 ? <span className="qty">{qty}</span> : null}
     </button>
   );
@@ -236,7 +236,8 @@ function Watch({ save }: { save: SaveBlob }) {
   const [quests, setQuests] = useState(save.quests ?? []);
   const [questsDone, setQuestsDone] = useState(save.questsDone ?? 0);
   const [board, setBoard] = useState<LeaderRow[]>([]);
-  const [selectedId, setSelectedId] = useState<number | null>(save.hero.weaponId);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [itemOpen, setItemOpen] = useState(false);
   const counts = useMemo(() => catalogCounts(), []);
 
   useEffect(() => {
@@ -361,6 +362,7 @@ function Watch({ save }: { save: SaveBlob }) {
               }
               setMapOpen(next === "map");
               setPanel(next);
+              if (next !== "inventory") setItemOpen(false);
             }}
           >
             <Glyph id={entry.id} />
@@ -373,7 +375,7 @@ function Watch({ save }: { save: SaveBlob }) {
           <div className="menu-head">
             <Glyph id={panel} size={32} />
             <strong>{panelLabel}</strong>
-            <CloseButton label={`Close ${panelLabel}`} onClick={() => setPanel(null)} />
+            <CloseButton label={`Close ${panelLabel}`} onClick={() => { setPanel(null); setItemOpen(false); }} />
           </div>
           {panel === "stats" && (
             <div className="sheet">
@@ -441,11 +443,11 @@ function Watch({ save }: { save: SaveBlob }) {
               <div className="paperdoll" data-equipped="slots">
                 <div className="equip-slot">
                   <span>Weapon</span>
-                  <ItemIcon item={weapon} equipped selected={selectedId === hud.weaponId} onClick={() => setSelectedId(hud.weaponId)} />
+                  <ItemIcon item={weapon} equipped selected={itemOpen && selectedId === hud.weaponId} onClick={() => { setSelectedId(hud.weaponId); setItemOpen(true); }} />
                 </div>
                 <div className="equip-slot">
                   <span>Armor</span>
-                  <ItemIcon item={armor} equipped={Boolean(armor)} selected={selectedId === hud.armorId} onClick={() => armor && setSelectedId(armor.id)} />
+                  <ItemIcon item={armor} equipped={Boolean(armor)} selected={itemOpen && selectedId === hud.armorId} onClick={() => { if (!armor) return; setSelectedId(armor.id); setItemOpen(true); }} />
                 </div>
               </div>
               <div className="bag-grid">
@@ -458,26 +460,13 @@ function Watch({ save }: { save: SaveBlob }) {
                       item={item}
                       qty={item ? slot.qty : undefined}
                       equipped={equipped}
-                      selected={Boolean(item && selectedId === item.id)}
-                      onClick={() => item && setSelectedId(item.id)}
+                      selected={Boolean(item && itemOpen && selectedId === item.id)}
+                      onClick={() => { if (!item) return; setSelectedId(item.id); setItemOpen(true); }}
                     />
                   );
                 })}
               </div>
-              <div className="item-plate" data-item-stats={selected?.id ?? ""}>
-                {selected ? (
-                  <>
-                    <ItemIcon item={selected} selected onClick={() => setSelectedId(selected.id)} />
-                    <div>
-                      <strong>{selected.name}</strong>
-                      <p>{KIND_SV[selected.kind] ?? selected.kind} · level {selected.level} · power {selected.power}</p>
-                      <p>{selected.value} gold · {selected.rarity ? RARITY_SV[selected.rarity] : "common"}{selected.element ? ` · ${selected.element}` : ""}{selectedSlot ? ` · carried ${selectedSlot.qty}` : ""}{selected.id === hud.weaponId || selected.id === hud.armorId ? " · equipped" : ""}</p>
-                    </div>
-                  </>
-                ) : (
-                  <p>Select an item to read its stats. Clicking only inspects.</p>
-                )}
-              </div>
+             
             </div>
           )}
           {panel === "level" && (
@@ -517,6 +506,20 @@ function Watch({ save }: { save: SaveBlob }) {
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {itemOpen && selected && panel === "inventory" && (
+        <section className="item-dialog game-frame" data-item-dialog={selected.id} role="dialog" aria-label={selected.name}>
+          <CloseButton label="Close item" onClick={() => setItemOpen(false)} />
+          <div className="item-dialog-body">
+            <ItemIcon item={selected} selected onClick={() => setItemOpen(true)} />
+            <div>
+              <strong>{selected.name}</strong>
+              <p>{KIND_SV[selected.kind] ?? selected.kind} · level {selected.level} · power {selected.power}</p>
+              <p>{selected.value} gold · {selected.rarity ? RARITY_SV[selected.rarity] : "common"}{selected.element ? ` · ${selected.element}` : ""}{selectedSlot ? ` · carried ${selectedSlot.qty}` : ""}{selected.id === hud.weaponId || selected.id === hud.armorId ? " · equipped" : ""}</p>
+            </div>
+          </div>
         </section>
       )}
 

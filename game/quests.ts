@@ -38,7 +38,7 @@ function placeCache(world: WorldMap, seed: number, salt: string): { x: number; y
     const x = 8 + Math.floor(rng() * (MAP_SIZE - 16));
     const y = 8 + Math.floor(rng() * (MAP_SIZE - 16));
     const dist = villageDistance(x, y);
-    if (dist < 9 || dist > 22) continue;
+    if (dist < 20 || dist > 36) continue;
     if (!walkable(world, x, y)) continue;
     return { x, y };
   }
@@ -132,7 +132,11 @@ export function noteFetch(save: SaveBlob, x: number, y: number): string[] {
     const onCache = quest.cacheX === x && quest.cacheY === y;
     const carried = hero.inventory.some((slot) => slot.itemId === quest.targetId && slot.qty > 0);
     if (!onCache && !carried) continue;
-    if (onCache && !carried) hero.inventory.push({ itemId: quest.targetId, qty: 1 });
+    if (onCache && !carried) {
+      const slot = hero.inventory.find((entry) => entry.itemId === quest.targetId);
+      if (slot) slot.qty += 1;
+      else hero.inventory.push({ itemId: quest.targetId, qty: 1 });
+    }
     quest.progress = quest.needed;
     quest.complete = true;
     lines.push(`${hero.name} finds ${quest.targetName}.`);
@@ -170,7 +174,9 @@ export function turnInQuests(save: SaveBlob): string[] {
       lines.push(`${quest.npc} rewards ${save.hero.name} with ${quest.rewardGold} gold.`);
     } else if (quest.rewardItemId) {
       const item = catalog.itemById.get(quest.rewardItemId);
-      save.hero.inventory.push({ itemId: quest.rewardItemId, qty: 1 });
+      const rewardSlot = save.hero.inventory.find((entry) => entry.itemId === quest.rewardItemId);
+      if (rewardSlot) rewardSlot.qty += 1;
+      else save.hero.inventory.push({ itemId: quest.rewardItemId, qty: 1 });
       if (item?.kind === "weapon" && item.power > (catalog.itemById.get(save.hero.weaponId)?.power ?? 0)) {
         save.hero.weaponId = item.id;
       }

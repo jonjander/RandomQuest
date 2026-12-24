@@ -14,7 +14,7 @@ import {
   type House,
   type WorldMap,
 } from "./world";
-import type { Sim } from "./sim";
+import type { FxKind, Sim } from "./sim";
 
 const BIOME_MINI: Record<string, string> = {
   village: "#c4a46a",
@@ -1004,7 +1004,253 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
       );
     }
   }
+  drawHeroFx(ctx, sim, hero.x * TILE - camX, hero.y * TILE - camY);
   ctx.restore();
+}
+
+const FX_PAL: Record<string, string> = {
+  k: "#1a120c",
+  w: "#f4efe4",
+  y: "#f0d878",
+  g: "#e0b040",
+  r: "#d04040",
+  p: "#f0a0a8",
+  e: "#3f9a58",
+  l: "#8ee07a",
+  b: "#6aa0e8",
+  c: "#d7eef8",
+  n: "#8a5a32",
+  t: "#c4a060",
+  v: "#b070e0",
+  o: "#e07030",
+  s: "#c5ced8",
+  d: "#6d7684",
+};
+
+const FX_ICONS: Record<FxKind, string[]> = {
+  hit: [
+    "................",
+    "..........kk....",
+    ".........kyyk...",
+    "........kyyyk...",
+    ".......kyyyk....",
+    "......kyyyk.....",
+    "..k..kyyyk......",
+    ".kykkyyyk.......",
+    "..kyyyyk........",
+    "...kyyk.........",
+    "....kk..........",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
+  hurt: [
+    "................",
+    ".....kkkk.......",
+    "....krrrrk......",
+    "...krrwrrrk.....",
+    "...krrrrrrk.....",
+    "....krrrrk......",
+    ".....krrk.......",
+    "......kk........",
+    "....k....k......",
+    "...krk..krk.....",
+    "....k....k......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
+  spell: [
+    "................",
+    ".......vv.......",
+    "......vccv......",
+    ".....vcwwcv.....",
+    "....vcwyywcv....",
+    ".....vcwwcv.....",
+    "......vccv......",
+    ".......vv.......",
+    "......v..v......",
+    ".....v....v.....",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
+  poison: [
+    "................",
+    ".......kk.......",
+    "......keeek.....",
+    ".....keellek....",
+    ".....kelwlek....",
+    ".....keellek....",
+    "......keeek.....",
+    ".......kk.......",
+    "......k..k......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
+  loot: [
+    "................",
+    "....kkkkkkkk....",
+    "...knnnnnnnnk...",
+    "...knttttttnk...",
+    "...knnnnnnnnk...",
+    "...kkkkkkkkkk...",
+    "...knnggggnnk...",
+    "...knngyygnnk...",
+    "...knnggggnnk...",
+    "...knnnnnnnnk...",
+    "....kkkkkkkk....",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
+  gold: [
+    "................",
+    "......kkkk......",
+    ".....kgyygk.....",
+    "....kgywwygk....",
+    "....kgyyyygk....",
+    ".....kgyygk.....",
+    "......kkkk......",
+    "....kkkkkkkk....",
+    "...kgyyyyyygk...",
+    "....kkkkkkkk....",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
+  heal: [
+    "................",
+    "......kkkk......",
+    "......kwwk......",
+    ".....kwwwwk.....",
+    ".....keeeek.....",
+    "....kellllek....",
+    "....kelwwlek....",
+    "....kellllek....",
+    "....keeeeeek....",
+    ".....kkkkkk.....",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
+  level: [
+    "................",
+    ".......kk.......",
+    "......kyyk......",
+    ".....kyyyyk.....",
+    "..kkkyyyyyykkk..",
+    "...kyyyyyyyyk...",
+    "....kyyyyyyk....",
+    "...kyyk..kyyk...",
+    "..kyk......kyk..",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
+  quest: [
+    "................",
+    "...kkkkkkkkkk...",
+    "..kwwwwwwwwwwk..",
+    "..kwkkkkkkkkwk..",
+    "..kwwwwwwwwwwk..",
+    "..kwkkkkkkwwwk..",
+    "..kwwwwwwwwwwk..",
+    "..kwkkkkkkkkwk..",
+    "..kwwwwwweewwk..",
+    "..kwwwwwweeewk..",
+    "...kkkkkkkkkk...",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
+  retreat: [
+    "................",
+    "................",
+    "..kkkk..........",
+    ".kwwwwk.........",
+    ".kw..wk.kkkk....",
+    ".kwwwwkkwwwwk...",
+    "..kkkk.kw..wk...",
+    ".......kwwwwk...",
+    "........kkkk....",
+    ".....oooo.......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
+};
+
+const FX_SPARK: Record<FxKind, string[]> = {
+  hit: ["#f0d878", "#f4efe4", "#e0b040"],
+  hurt: ["#d04040", "#f0a0a8", "#8a2020"],
+  spell: ["#b070e0", "#d7eef8", "#6aa0e8"],
+  poison: ["#3f9a58", "#8ee07a", "#d8f0c8"],
+  loot: ["#c4a060", "#8a5a32", "#f0d878"],
+  gold: ["#e0b040", "#f0d878", "#fff1b0"],
+  heal: ["#3f9a58", "#8ee07a", "#f4efe4"],
+  level: ["#f0d878", "#fff1b0", "#e0b040"],
+  quest: ["#f4efe4", "#c4a060", "#8ee07a"],
+  retreat: ["#c4a060", "#8a8174", "#e07030"],
+};
+
+function drawHeroFx(ctx: CanvasRenderingContext2D, sim: Sim, hx: number, hy: number): void {
+  const now = Date.now();
+  const live = sim.fx.filter((entry) => now - entry.at < 1500).slice(-3);
+  live.forEach((entry, index) => {
+    const age = (now - entry.at) / 1500;
+    const rise = Math.round(age * 18);
+    const x = Math.round(hx - 8 + (index - (live.length - 1) / 2) * 28);
+    const y = Math.round(hy - 36 - rise - index * 3);
+    const rows = FX_ICONS[entry.kind];
+    if (age < 0.82) {
+      for (let row = 0; row < rows.length; row++) {
+        const line = rows[row]!;
+        for (let col = 0; col < line.length; col++) {
+          const color = FX_PAL[line[col]!];
+          if (color) rect(ctx, x + col * 2, y + row * 2, 2, 2, color);
+        }
+      }
+    }
+    const sparks = FX_SPARK[entry.kind];
+    for (let i = 0; i < 9; i++) {
+      const spin = hash(entry.at, i, index);
+      const px_ = x + 8 + Math.round(Math.cos((spin % 360) * 0.017 + age * 4) * (4 + age * 12));
+      const py = y + 8 + Math.round(Math.sin((spin % 360) * 0.017 + age * 3) * (3 + age * 10) - age * 8);
+      if (age > 0.9 && i % 2 === 0) continue;
+      px(ctx, px_, py, sparks[i % sparks.length]!);
+      if (i % 3 === 0) px(ctx, px_ + 1, py, sparks[(i + 1) % sparks.length]!);
+    }
+  });
 }
 
 export function drawMinimap(
@@ -1677,9 +1923,25 @@ export function drawItemIcon(ctx: CanvasRenderingContext2D, kind: string, id: nu
   rect(ctx, 0, 0, size, size, "#24180f");
   const variants = ITEM_SPRITES[kind] ?? ITEM_SPRITES.material!;
   const rows = variants[Math.abs(id) % variants.length]!;
-  const scale = Math.max(1, Math.floor((size - 4) / 16));
-  const ox = Math.floor((size - 16 * scale) / 2);
-  const oy = Math.floor((size - 16 * scale) / 2);
+  let minX = 16;
+  let minY = 16;
+  let maxX = 0;
+  let maxY = 0;
+  for (let y = 0; y < rows.length; y++) {
+    const row = rows[y]!;
+    for (let x = 0; x < row.length; x++) {
+      if (row[x] === "." || !ICON_PAL[row[x]!]) continue;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  const bw = Math.max(1, maxX - minX + 1);
+  const bh = Math.max(1, maxY - minY + 1);
+  const scale = Math.max(2, Math.floor((size - 4) / Math.max(bw, bh)));
+  const ox = Math.floor((size - bw * scale) / 2) - minX * scale;
+  const oy = Math.floor((size - bh * scale) / 2) - minY * scale;
   stamp(ctx, rows, scale, ox, oy);
   const border = rarity === "legendary" ? "#e0b040" : rarity === "epic" ? "#b070e0" : rarity === "rare" ? "#60a0e0" : "#6a5438";
   ctx.strokeStyle = border;
