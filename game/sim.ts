@@ -201,8 +201,8 @@ function refreshMonsters(sim: Sim): void {
   });
   const livingActors = sim.monsters.filter((actor) => actor.alive);
   const onScreen = livingActors.filter((actor) => Math.abs(actor.x - h.x) <= 8 && Math.abs(actor.y - h.y) <= 6).length;
-  if (livingActors.length >= 22 && onScreen >= 3) return;
-  const close = onScreen < 3;
+  if (livingActors.length >= 22 && onScreen >= 2) return;
+  const close = onScreen < 2;
   const extra = spawnMonsters(
     sim.save.worldSeed,
     sim.world,
@@ -222,7 +222,7 @@ function refreshMonsters(sim: Sim): void {
 }
 
 function monsterGround(world: WorldMap, x: number, y: number): boolean {
-  return walkable(world, x, y) && !inVillage(world, x, y) && !houseAt(world, x, y) && villageDistance(world, x, y) >= 16;
+  return walkable(world, x, y) && !inVillage(world, x, y) && !houseAt(world, x, y) && villageDistance(world, x, y) >= 28;
 }
 
 function wildernessSpot(world: WorldMap, x: number, y: number): { x: number; y: number } {
@@ -389,6 +389,21 @@ function noteFoundVillages(sim: Sim): void {
     sim.save.foundVillages.push({ x: village.x, y: village.y });
     pushLog(sim, `${h.name} finds another village and remembers the road back.`);
   }
+}
+
+function nearestUnfoundVillage(sim: Sim): { x: number; y: number } | null {
+  const h = hero(sim);
+  const found = sim.save.foundVillages ?? [{ x: VILLAGE_X, y: VILLAGE_Y }];
+  let best: { x: number; y: number } | null = null;
+  let bestDist = Infinity;
+  for (const village of villagesNear(sim.world, h.x, h.y, 2)) {
+    if (found.some((entry) => entry.x === village.x && entry.y === village.y)) continue;
+    const dist = Math.abs(h.x - village.x) + Math.abs(h.y - village.y);
+    if (dist >= bestDist) continue;
+    best = village;
+    bestDist = dist;
+  }
+  return best;
 }
 
 function nearestFoundVillage(sim: Sim): { x: number; y: number } {
@@ -1101,6 +1116,19 @@ function explore(sim: Sim): void {
     else {
       wanderExplore(sim);
       return;
+    }
+  }
+  if ((sim.save.foundVillages?.length ?? 1) < 2 && villageDistance(sim.world, h.x, h.y) > 22) {
+    const unfound = nearestUnfoundVillage(sim);
+    if (unfound) {
+      const step = breakPace(sim, stepToward(sim.world, h.x, h.y, unfound.x, unfound.y));
+      if (step.x !== h.x || step.y !== h.y) {
+        sim.lastDx = step.x - h.x;
+        sim.lastDy = step.y - h.y;
+        h.x = step.x;
+        h.y = step.y;
+        return;
+      }
     }
   }
   if (sim.trail.length >= 12 && recentUnique(sim, 12) < 6) {

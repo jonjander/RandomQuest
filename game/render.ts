@@ -1247,23 +1247,6 @@ function drawHeroFx(ctx: CanvasRenderingContext2D, sim: Sim, hx: number, hy: num
   const now = Date.now();
   const liveExp = sim.fx.filter((entry) => entry.kind === "exp" && now - entry.at < 1600);
   const live = sim.fx.filter((entry) => entry.kind !== "exp" && now - entry.at < 1500).slice(-3);
-  liveExp.forEach((entry, index) => {
-    if (!entry.label) return;
-    const age = (now - entry.at) / 1600;
-    const rise = Math.round(age * 16);
-    ctx.font = "bold 8px monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const tx = Math.round(hx + 8);
-    const ty = Math.round(hy - 36 - rise - index * 12);
-    const width = Math.ceil(ctx.measureText(entry.label).width) + 6;
-    rect(ctx, tx - width / 2, ty - 6, width, 11, "rgba(18, 12, 8, 0.78)");
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "#1a120c";
-    ctx.fillStyle = "#ffe28a";
-    ctx.strokeText(entry.label, tx, ty);
-    ctx.fillText(entry.label, tx, ty);
-  });
   live.forEach((entry, index) => {
     const age = (now - entry.at) / 1500;
     const rise = Math.round(age * 18);
@@ -1288,6 +1271,23 @@ function drawHeroFx(ctx: CanvasRenderingContext2D, sim: Sim, hx: number, hy: num
       px(ctx, px_, py, sparks[i % sparks.length]!);
       if (i % 3 === 0) px(ctx, px_ + 1, py, sparks[(i + 1) % sparks.length]!);
     }
+  });
+  liveExp.forEach((entry, index) => {
+    if (!entry.label) return;
+    const age = (now - entry.at) / 1600;
+    const rise = Math.round(age * 16);
+    ctx.font = "bold 8px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const tx = Math.round(hx + 8);
+    const ty = Math.round(hy - 42 - rise - index * 12);
+    const width = Math.ceil(ctx.measureText(entry.label).width) + 6;
+    rect(ctx, tx - width / 2, ty - 6, width, 11, "rgba(18, 12, 8, 0.78)");
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#1a120c";
+    ctx.fillStyle = "#ffe28a";
+    ctx.strokeText(entry.label, tx, ty);
+    ctx.fillText(entry.label, tx, ty);
   });
 }
 
