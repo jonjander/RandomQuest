@@ -522,7 +522,7 @@ function Watch({ save }: { save: SaveBlob }) {
 
       {mapOpen && panel === "map" && (
         <div className="mapbox" data-map="open">
-          <p className="map-caption game-frame">Explored {exploredCount} tiles. The rest is hidden.</p>
+          <p className="map-caption game-frame">Explored {exploredCount} tiles</p>
           <CloseButton label="Close map" onClick={() => { setMapOpen(false); setPanel(null); }} />
           <canvas
             ref={mapRef}

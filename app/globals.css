@@ -416,10 +416,13 @@ h1, h2, h3 { margin: 0 0 8px; color: var(--gold); font-weight: 700; text-shadow:
   position: absolute;
   left: 16px;
   top: 16px;
+  right: 76px;
   margin: 8px;
   z-index: 2;
   padding: 8px 10px;
   pointer-events: none;
+  width: fit-content;
+  max-width: calc(100% - 108px);
 }
 
 .map-close {

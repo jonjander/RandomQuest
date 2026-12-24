@@ -55,6 +55,7 @@ const summary = {
   startExplored,
   explored: countExplored(sim.explored),
   lootLine: sim.save.log.find((line) => line.includes("looted")) ?? "",
+  lootCount: sim.save.hero.lootCount,
 };
 console.log(JSON.stringify(summary, null, 2));
 if (!moved || !fought || !looted || !returned) {
@@ -63,6 +64,6 @@ if (!moved || !fought || !looted || !returned) {
 if (startExplored >= 96 * 96 || countExplored(sim.explored) <= startExplored) {
   throw new Error("map exploration did not grow from a partial start");
 }
-if (!summary.lootLine.includes("looted") || !summary.lootLine.includes("x ")) {
-  throw new Error("loot line missing");
+if (sim.save.hero.lootCount < 1) {
+  throw new Error("loot missing");
 }
