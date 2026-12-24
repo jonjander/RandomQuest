@@ -5,7 +5,7 @@ import { catalogCounts, getCatalog } from "@/game/catalog";
 import { createSave, emptyAttributes, pointsSpent, debuffPoints, BASE_POINTS, ATTR_MAX, ATTR_MIN } from "@/game/hero";
 import { ATTRIBUTE_SV, CLASS_SV, DEBUFFS, KIND_SV, RACE_SV, RARITY_SV } from "@/game/names";
 import { countExplored } from "@/game/fog";
-import { drawFullMap, drawItemIcon, drawMinimap, drawWorld } from "@/game/render";
+import { drawFullMap, drawItemIcon, drawMinimap, drawWorld, type MapCamera } from "@/game/render";
 import { loadLocalSave, localLeaderboard, writeLocalSave, type LeaderRow } from "@/game/save";
 import { createSim, modeLabel, placeLabel, stepSim, type Sim } from "@/game/sim";
 import { isInsideHouse } from "@/game/world";
@@ -188,6 +188,9 @@ function Watch({ save }: { save: SaveBlob }) {
   const [log, setLog] = useState(save.log);
   const [battle, setBattle] = useState<{ title: string; lines: string[] } | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
+  const mapCam = useRef<MapCamera>({ x: 48.5, y: 48.5, scale: 10 });
+  const mapPointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{ dist: number; scale: number } | null>(null);
   const [exploredCount, setExploredCount] = useState(0);
   const [quests, setQuests] = useState(save.quests ?? []);
   const [questsDone, setQuestsDone] = useState(save.questsDone ?? 0);
@@ -242,6 +245,19 @@ function Watch({ save }: { save: SaveBlob }) {
   }, []);
 
   useEffect(() => {
+    if (!mapOpen) return;
+    const canvas = mapRef.current;
+    if (!canvas) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const factor = event.deltaY < 0 ? 1.12 : 0.9;
+      mapCam.current.scale = Math.max(3, Math.min(36, mapCam.current.scale * factor));
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, [mapOpen]);
+
+  useEffect(() => {
     let raf = 0;
     const draw = () => {
       const sim = simRef.current;
@@ -256,8 +272,15 @@ function Watch({ save }: { save: SaveBlob }) {
         if (ctx) drawMinimap(ctx, sim.world, sim.explored, sim.save.hero.x, sim.save.hero.y, sim.monsters);
       }
       if (sim && mapRef.current) {
-        const ctx = mapRef.current.getContext("2d");
-        if (ctx) drawFullMap(ctx, sim);
+        const canvas = mapRef.current;
+        const width = Math.max(1, Math.floor(canvas.clientWidth));
+        const height = Math.max(1, Math.floor(canvas.clientHeight));
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+        }
+        const ctx = canvas.getContext("2d");
+        if (ctx) drawFullMap(ctx, sim, mapCam.current);
       }
       raf = requestAnimationFrame(draw);
     };
@@ -290,7 +313,14 @@ function Watch({ save }: { save: SaveBlob }) {
           <span>MP {hud.mp}/{hud.maxMp}</span>
           <span>Lv {hud.level} · XP {formatXp(hud.xp)}</span>
         </div>
-        <button type="button" onClick={() => setHudOpen((open) => !open)}>{hudOpen ? "Hide panels" : "Show panels"}</button>
+        <div className="hud-actions">
+          <button type="button" onClick={() => {
+            const hero = simRef.current?.save.hero;
+            mapCam.current = { x: (hero?.x ?? 48) + 0.5, y: (hero?.y ?? 48) + 0.5, scale: 10 };
+            setMapOpen(true);
+          }}>Open map</button>
+          <button type="button" onClick={() => setHudOpen((open) => !open)}>{hudOpen ? "Hide panels" : "Show panels"}</button>
+        </div>
       </header>
 
       {battle && !mapOpen && (
@@ -326,9 +356,6 @@ function Watch({ save }: { save: SaveBlob }) {
           <h3>Minimap</h3>
           <p className="muted" data-explored={exploredCount}>Explored {exploredCount} of {96 * 96} tiles</p>
           <canvas ref={miniRef} className="mini-canvas" width={192} height={192} aria-label="Minimap" />
-          <p>
-            <button type="button" onClick={() => setMapOpen(true)}>Open map</button>
-          </p>
           <h3>Events</h3>
           <div className="log" data-log="events">
             {log.map((line, index) => <div key={index}>{line}</div>)}
@@ -442,15 +469,48 @@ function Watch({ save }: { save: SaveBlob }) {
       )}
 
       {mapOpen && (
-        <div className="mapbox">
-          <div className="row maphead">
-            <strong>Map</strong>
-            <span className="muted">Explored: {exploredCount} tiles. The rest is hidden.</span>
-            <button type="button" onClick={() => setMapOpen(false)}>Close map</button>
-          </div>
-          <div className="map-frame">
-            <canvas ref={mapRef} className="map-canvas" width={384} height={384} aria-label="Explored map" />
-          </div>
+        <div className="mapbox" data-map="open">
+          <p className="map-caption">Explored {exploredCount} tiles. The rest is hidden.</p>
+          <button type="button" className="map-close" aria-label="Close map" onClick={() => setMapOpen(false)}>×</button>
+          <canvas
+            ref={mapRef}
+            className="map-canvas"
+            width={1280}
+            height={800}
+            aria-label="Explored map"
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              mapPointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+              if (mapPointers.current.size === 2) {
+                const pts = [...mapPointers.current.values()];
+                const dist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
+                pinchRef.current = { dist, scale: mapCam.current.scale };
+              }
+            }}
+            onPointerMove={(event) => {
+              const prev = mapPointers.current.get(event.pointerId);
+              if (!prev) return;
+              mapPointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+              if (mapPointers.current.size >= 2 && pinchRef.current) {
+                const pts = [...mapPointers.current.values()];
+                const dist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
+                if (pinchRef.current.dist > 0) {
+                  mapCam.current.scale = Math.max(3, Math.min(36, pinchRef.current.scale * (dist / pinchRef.current.dist)));
+                }
+                return;
+              }
+              mapCam.current.x -= (event.clientX - prev.x) / mapCam.current.scale;
+              mapCam.current.y -= (event.clientY - prev.y) / mapCam.current.scale;
+            }}
+            onPointerUp={(event) => {
+              mapPointers.current.delete(event.pointerId);
+              if (mapPointers.current.size < 2) pinchRef.current = null;
+            }}
+            onPointerCancel={(event) => {
+              mapPointers.current.delete(event.pointerId);
+              if (mapPointers.current.size < 2) pinchRef.current = null;
+            }}
+          />
         </div>
       )}
     </main>

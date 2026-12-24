@@ -430,22 +430,29 @@ export function drawMinimap(
   rect(ctx, hx * scale - 1, hy * scale - 1, 3, 3, "#d04040");
 }
 
-export function drawFullMap(ctx: CanvasRenderingContext2D, sim: Sim): void {
+export type MapCamera = {
+  x: number;
+  y: number;
+  scale: number;
+};
+
+export function drawFullMap(ctx: CanvasRenderingContext2D, sim: Sim, camera: MapCamera): void {
   const canvas = ctx.canvas;
-  const bounds = exploredBounds(sim.explored);
-  const tilesW = bounds.maxX - bounds.minX + 1;
-  const tilesH = bounds.maxY - bounds.minY + 1;
-  const scale = Math.max(8, Math.floor(Math.min(canvas.width / tilesW, canvas.height / tilesH)));
-  const originX = Math.floor((canvas.width - tilesW * scale) / 2);
-  const originY = Math.floor((canvas.height - tilesH * scale) / 2);
+  const scale = Math.max(2, camera.scale);
+  const originX = canvas.width / 2 - camera.x * scale;
+  const originY = canvas.height / 2 - camera.y * scale;
   ctx.imageSmoothingEnabled = false;
   rect(ctx, 0, 0, canvas.width, canvas.height, FOG);
-  for (let y = bounds.minY; y <= bounds.maxY; y++) {
-    for (let x = bounds.minX; x <= bounds.maxX; x++) {
-      const sx = originX + (x - bounds.minX) * scale;
-      const sy = originY + (y - bounds.minY) * scale;
+  const x0 = Math.max(0, Math.floor(-originX / scale) - 1);
+  const y0 = Math.max(0, Math.floor(-originY / scale) - 1);
+  const x1 = Math.min(MAP_SIZE - 1, Math.ceil((canvas.width - originX) / scale) + 1);
+  const y1 = Math.min(MAP_SIZE - 1, Math.ceil((canvas.height - originY) / scale) + 1);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const sx = originX + x * scale;
+      const sy = originY + y * scale;
       if (!isExplored(sim.explored, x, y)) {
-        rect(ctx, sx, sy, scale, scale, FOG);
+        rect(ctx, sx, sy, Math.ceil(scale), Math.ceil(scale), FOG);
         continue;
       }
       const tile = tileAt(sim.world, x, y);
@@ -453,16 +460,16 @@ export function drawFullMap(ctx: CanvasRenderingContext2D, sim: Sim): void {
       if (tile === 6) color = "#b0aaa0";
       if (tile === 7 || tile === 9) color = "#7a7368";
       if (tile === 8) color = "#8a5a32";
-      rect(ctx, sx, sy, scale, scale, color);
-      if (scale >= 10 && hasTree(sim.world, x, y)) {
+      rect(ctx, sx, sy, Math.ceil(scale), Math.ceil(scale), color);
+      if (scale >= 8 && hasTree(sim.world, x, y)) {
         const kind = treeKind(sim.world.seed, x, y);
-        rect(ctx, sx + scale / 2 - 1, sy + scale / 2, 2, scale / 2 - 1, "#5a3a22");
-        rect(ctx, sx + 2, sy + 2, scale - 4, scale / 2, kind === 1 ? "#1f4a34" : kind === 2 ? "#7aaa48" : "#2f6a32");
+        rect(ctx, sx + scale / 2 - 1, sy + scale / 2, 2, Math.max(2, scale / 2 - 1), "#5a3a22");
+        rect(ctx, sx + 2, sy + 2, Math.max(2, scale - 4), Math.max(2, scale / 2), kind === 1 ? "#1f4a34" : kind === 2 ? "#7aaa48" : "#2f6a32");
       }
     }
   }
-  const hx = originX + (sim.save.hero.x - bounds.minX) * scale;
-  const hy = originY + (sim.save.hero.y - bounds.minY) * scale;
+  const hx = originX + sim.save.hero.x * scale;
+  const hy = originY + sim.save.hero.y * scale;
   rect(ctx, hx + 1, hy + 1, Math.max(3, scale - 2), Math.max(3, scale - 2), "#d04040");
 }
 
