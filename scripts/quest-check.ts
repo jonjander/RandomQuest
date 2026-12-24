@@ -29,12 +29,12 @@ for (let i = 0; i < 12000; i++) {
 }
 
 const summary = {
-  offered: sim.save.log.filter((line) => line.includes("ger uppdrag")).length,
+  offered: sim.save.log.filter((line) => line.includes("offers a quest")).length,
   done: sim.save.questsDone,
   active: sim.save.quests?.map((quest) => `${quest.title} ${quest.progress}/${quest.needed}`),
   progressed,
   rewarded,
-  rewardLog: sim.save.log.find((line) => line.includes("belönar")) ?? "",
+  rewardLog: sim.save.log.find((line) => line.includes("rewards")) ?? "",
 };
 console.log(JSON.stringify(summary, null, 2));
 if (!progressed || !rewarded) throw new Error("quests were not completed by the simulation");

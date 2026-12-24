@@ -22,6 +22,7 @@ import {
   biomeAt,
   findNearestWalkable,
   generateWorld,
+  isInsideHouse,
   stepToward,
   villageDistance,
   walkable,
@@ -65,6 +66,9 @@ export type Sim = {
   battle: BattleView | null;
   tick: number;
   flash: string;
+  houseTarget: { x: number; y: number } | null;
+  houseUntil: number;
+  enteredHouse: boolean;
 };
 
 function pushLog(sim: Sim, line: string): void {
@@ -85,7 +89,7 @@ function rememberExplored(sim: Sim): void {
   const after = countExplored(sim.explored);
   sim.save.explored = packExplored(sim.explored);
   if (after >= before + 12) {
-    pushLog(sim, `${hero(sim).name} utforskar ny mark. Kartan visar ${after} rutor.`);
+    pushLog(sim, `${hero(sim).name} explores new ground. The map shows ${after} tiles.`);
   }
 }
 
@@ -146,8 +150,8 @@ export function createSim(save: SaveBlob): Sim {
   const explored = unpackExplored(save.explored);
   revealAround(explored, save.hero.x, save.hero.y);
   save.explored = packExplored(explored);
-  if (save.log.length === 0 || !save.log.some((line) => line.includes("Kartan"))) {
-    save.log.unshift("Kartan är till en början dold och växer när hjälten utforskar.");
+  if (save.log.length === 0 || !save.log.some((line) => line.includes("map starts hidden") || line.includes("Kartan"))) {
+    save.log.unshift("The map starts hidden and grows as the hero explores.");
   }
   const monsters = spawnMonsters(save.worldSeed, world);
   ensureQuests(save);
@@ -165,6 +169,14 @@ export function createSim(save: SaveBlob): Sim {
     battle: null,
     tick: 0,
     flash: "",
+    houseTarget: world.houses[0]
+      ? {
+          x: world.houses[0].doorX,
+          y: world.houses[0].doorY === world.houses[0].y ? world.houses[0].y + 1 : world.houses[0].y + world.houses[0].h - 2,
+        }
+      : null,
+    houseUntil: 0,
+    enteredHouse: false,
   };
 }
 
@@ -227,7 +239,7 @@ function grantXp(sim: Sim, amount: number): void {
     refreshVitals(h);
     h.hp = h.maxHp;
     h.mp = h.maxMp;
-    pushLog(sim, `${h.name} når nivå ${h.level}.`);
+    pushLog(sim, `${h.name} reaches level ${h.level}.`);
   }
 }
 
@@ -246,8 +258,8 @@ function beginCombat(sim: Sim, actor: MonsterActor): void {
   sim.mode = mode;
   const def = monsterDef(actor);
   const opening = mode === "turns"
-    ? `${hero(sim).name} möter ${def.name} i turbaserad strid. Fienden har ${actor.hp} liv.`
-    : `${hero(sim).name} går i närstrid med ${def.name} på kartan. Fienden har ${actor.hp} liv.`;
+    ? `${hero(sim).name} meets ${def.name} in turn-based combat. The foe has ${actor.hp} health.`
+    : `${hero(sim).name} clashes with ${def.name} on the map. The foe has ${actor.hp} health.`;
   if (mode === "turns") {
     sim.turn = {
       monsterKey: actor.key,
@@ -260,7 +272,7 @@ function beginCombat(sim: Sim, actor: MonsterActor): void {
   } else {
     sim.turn = null;
   }
-  sim.battle = { title: mode === "turns" ? "Turbaserad strid" : "Strid i världen", lines: [opening], holdUntil: 0 };
+  sim.battle = { title: mode === "turns" ? "Turn-based battle" : "Battle in the world", lines: [opening], holdUntil: 0 };
   pushLog(sim, opening);
 }
 
@@ -277,7 +289,7 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   const dropQty = 1 + (h.kills % 3 === 0 ? 1 : 0);
   addItem(h, drop.id, dropQty);
   h.lootCount += dropQty;
-  const parts = [`${def.gold}x guldmynt`, `${dropQty}x ${drop.name}`];
+  const parts = [`${def.gold}x gold coins`, `${dropQty}x ${drop.name}`];
   if (extra.id !== drop.id && h.kills % 2 === 0) {
     addItem(h, extra.id, 1);
     h.lootCount += 1;
@@ -286,13 +298,13 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   h.gold += def.gold;
   if (drop.kind === "weapon" && drop.power > (getCatalog().itemById.get(h.weaponId)?.power ?? 0)) {
     h.weaponId = drop.id;
-    pushLog(sim, `${h.name} tar upp ${drop.name}.`);
+    pushLog(sim, `${h.name} picks up ${drop.name}.`);
   } else if (drop.kind === "armor" && drop.power > (h.armorId ? getCatalog().itemById.get(h.armorId)?.power ?? 0 : 0)) {
     h.armorId = drop.id;
-    pushLog(sim, `${h.name} tar på sig ${drop.name}.`);
+    pushLog(sim, `${h.name} equips ${drop.name}.`);
   }
-  const lootLine = `${h.name} plundrade ${parts.join(", ")}.`;
-  const fallLine = `${def.name} faller. ${h.name} får ${def.xp} EP.`;
+  const lootLine = `${h.name} looted ${parts.join(", ")}.`;
+  const fallLine = `${def.name} falls. ${h.name} gains ${def.xp} XP.`;
   if (sim.battle) {
     sim.battle = { title: sim.battle.title, lines: [...sim.battle.lines, fallLine, lootLine].slice(-8), holdUntil: sim.tick + 10 };
   }
@@ -313,7 +325,7 @@ function wound(sim: Sim, amount: number): void {
     sim.targetKey = null;
     sim.turn = null;
     if (sim.battle) sim.battle = { ...sim.battle, holdUntil: sim.tick + 8 };
-    pushLog(sim, `${h.name} är försvagad och vänder åter mot byn.`);
+    pushLog(sim, `${h.name} is weakened and turns back toward the village.`);
   }
 }
 
@@ -325,8 +337,8 @@ function castOrStrike(sim: Sim, actor: MonsterActor): number {
     const spell = catalog.spells[(h.level + h.kills) % catalog.spells.length]!;
     if (h.mp >= spell.mana) {
       h.mp -= spell.mana;
-      const spellLine = `${h.name} kastar ${spell.name} mot ${monsterDef(actor).name}.`;
-      if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turbaserad strid" : "Strid i världen", spellLine);
+      const spellLine = `${h.name} casts ${spell.name} at ${monsterDef(actor).name}.`;
+      if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turn-based battle" : "Battle in the world", spellLine);
       else pushLog(sim, spellLine);
       return spell.power + Math.floor(h.attributes.arcana / 2) + Math.floor(h.attributes.faith / 3);
     }
@@ -338,8 +350,8 @@ function castOrStrike(sim: Sim, actor: MonsterActor): number {
       if (poisonItem.qty <= 0) h.inventory = h.inventory.filter((slot) => slot.qty > 0);
       const poison = catalog.poisons[poisonItem.itemId % catalog.poisons.length]!;
       actor.hp -= poison.damage;
-      const poisonLine = `${h.name} stryker ${poison.name} på vapnet.`;
-      if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turbaserad strid" : "Strid i världen", poisonLine);
+      const poisonLine = `${h.name} coats the weapon with ${poison.name}.`;
+      if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turn-based battle" : "Battle in the world", poisonLine);
       else pushLog(sim, poisonLine);
     }
   }
@@ -365,8 +377,8 @@ function resolveDirect(sim: Sim): void {
   actor.hp -= dmg;
   noteBattle(
     sim,
-    "Strid i världen",
-    `${h.name} träffar ${def.name} för ${dmg} skada. Fienden går från ${before} till ${Math.max(0, actor.hp)} liv.`,
+    "Battle in the world",
+    `${h.name} hits ${def.name} for ${dmg} damage. The foe drops from ${before} to ${Math.max(0, actor.hp)} health.`,
   );
   if (actor.hp <= 0) {
     finishKill(sim, actor);
@@ -376,15 +388,15 @@ function resolveDirect(sim: Sim): void {
   if (def.magic) incoming += 1;
   if (def.poison && rngFrom(sim.save.worldSeed, `poison:${sim.tick}`)() > 0.6) {
     h.poisoned = 3;
-    noteBattle(sim, "Strid i världen", `${def.name} förgiftar ${h.name}. Giftet sitter i tre andetag.`);
+    noteBattle(sim, "Battle in the world", `${def.name} poisons ${h.name}. The poison lasts three breaths.`);
   }
   const hpBefore = h.hp;
   wound(sim, incoming);
   if (sim.mode === "direct") {
     noteBattle(
       sim,
-      "Strid i världen",
-      `${def.name} slår tillbaka och gör ${incoming} skada. ${h.name} har ${h.hp} liv kvar, från ${hpBefore}.`,
+      "Battle in the world",
+      `${def.name} strikes back for ${incoming} damage. ${h.name} has ${h.hp} health left, down from ${hpBefore}.`,
     );
   }
 }
@@ -403,11 +415,11 @@ function resolveTurn(sim: Sim): void {
   const dmg = Math.max(1, castOrStrike(sim, actor) - Math.floor(def.defense / 4));
   turn.foeHp -= dmg;
   actor.hp = turn.foeHp;
-  const strike = `Runda ${turn.round}: ${h.name} anfaller ${def.name} och gör ${dmg} skada. Fienden har ${Math.max(0, turn.foeHp)} liv kvar, från ${foeBefore}.`;
+  const strike = `Round ${turn.round}: ${h.name} attacks ${def.name} for ${dmg} damage. The foe has ${Math.max(0, turn.foeHp)} health left, down from ${foeBefore}.`;
   turn.lines.push(strike);
-  noteBattle(sim, "Turbaserad strid", strike);
+  noteBattle(sim, "Turn-based battle", strike);
   if (turn.foeHp <= 0) {
-    turn.lines.push(`${def.name} är besegrad.`);
+    turn.lines.push(`${def.name} is defeated.`);
     turn.done = true;
     finishKill(sim, actor);
     return;
@@ -416,14 +428,14 @@ function resolveTurn(sim: Sim): void {
   const heroBefore = turn.heroHp;
   turn.heroHp = Math.max(1, turn.heroHp - incoming);
   h.hp = turn.heroHp;
-  const reply = `${def.name} svarar och gör ${incoming} skada. ${h.name} har ${h.hp} liv kvar, från ${heroBefore}.`;
+  const reply = `${def.name} answers for ${incoming} damage. ${h.name} has ${h.hp} health left, down from ${heroBefore}.`;
   turn.lines.push(reply);
-  noteBattle(sim, "Turbaserad strid", reply);
+  noteBattle(sim, "Turn-based battle", reply);
   turn.lines = turn.lines.slice(-8);
   turn.round += 1;
   if (h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
-    const flee = `${h.name} bryter striden och flyr mot byn.`;
-    noteBattle(sim, "Turbaserad strid", flee);
+    const flee = `${h.name} breaks off and flees toward the village.`;
+    noteBattle(sim, "Turn-based battle", flee);
     if (sim.battle) sim.battle.holdUntil = sim.tick + 8;
     sim.mode = "returning";
     sim.turn = null;
@@ -441,7 +453,7 @@ function drinkIfNeeded(sim: Sim): void {
   if (potion.qty <= 0) h.inventory = h.inventory.filter((slot) => slot.qty > 0);
   h.hp = Math.min(h.maxHp, h.hp + 10 + h.level * 2);
   h.mp = Math.min(h.maxMp, h.mp + 6);
-  pushLog(sim, `${h.name} dricker en dryck.`);
+  pushLog(sim, `${h.name} drinks a potion.`);
 }
 
 function villageTurn(sim: Sim): void {
@@ -477,10 +489,35 @@ function villageTurn(sim: Sim): void {
   h.mp = h.maxMp;
   h.poisoned = 0;
   h.villageVisits += 1;
-  pushLog(sim, `Byn helar ${h.name}. Sålt ${sold} saker för ${earned} guld.`);
+  pushLog(sim, `The village heals ${h.name}. Sold ${sold} goods for ${earned} gold.`);
   for (const line of turnInQuests(sim.save)) pushLog(sim, line);
   for (const line of offerQuests(sim.save, sim.world, sim.monsters)) pushLog(sim, line);
   sim.mode = "explore";
+}
+
+function visitHouse(sim: Sim): boolean {
+  const h = hero(sim);
+  if (!sim.houseTarget) return false;
+  if (sim.enteredHouse && sim.tick >= sim.houseUntil) {
+    sim.houseTarget = null;
+    return false;
+  }
+  if (h.x === sim.houseTarget.x && h.y === sim.houseTarget.y) {
+    if (!sim.enteredHouse) {
+      sim.enteredHouse = true;
+      sim.houseUntil = sim.tick + 18;
+      pushLog(sim, `${h.name} steps inside a house.`);
+    }
+    return true;
+  }
+  const step = stepToward(sim.world, h.x, h.y, sim.houseTarget.x, sim.houseTarget.y);
+  if (step.x === h.x && step.y === h.y) {
+    sim.houseTarget = null;
+    return false;
+  }
+  h.x = step.x;
+  h.y = step.y;
+  return true;
 }
 
 function explore(sim: Sim): void {
@@ -491,14 +528,15 @@ function explore(sim: Sim): void {
     h.hp = Math.max(1, h.hp - 1);
   }
   for (const line of noteFetch(sim.save, h.x, h.y)) pushLog(sim, line);
+  if (visitHouse(sim)) return;
   if (readyToTurnIn(sim.save)) {
     sim.mode = "returning";
-    pushLog(sim, `${h.name} tar sikte på byn för att lämna in ett uppdrag.`);
+    pushLog(sim, `${h.name} heads for the village to turn in a quest.`);
     return;
   }
   if (h.inventory.length > 10 || h.hp <= Math.max(4, Math.floor(h.maxHp * 0.45)) || (h.kills > 0 && h.kills % 4 === 0 && h.hp < h.maxHp * 0.8)) {
     sim.mode = "returning";
-    pushLog(sim, `${h.name} tar sikte på byn.`);
+    pushLog(sim, `${h.name} heads for the village.`);
     return;
   }
   const cache = activeFetchCache(sim.save);
@@ -559,7 +597,18 @@ export function stepSim(sim: Sim): void {
   if (sim.mode === "direct") resolveDirect(sim);
   else if (sim.mode === "turns") resolveTurn(sim);
   else if (sim.mode === "returning") returning(sim);
-  else if (sim.mode === "village") villageTurn(sim);
+  else if (sim.mode === "village") {
+    villageTurn(sim);
+    const house = sim.world.houses[(h.villageVisits + sim.world.seed) % Math.max(1, sim.world.houses.length)];
+    if (house) {
+      sim.houseTarget = {
+        x: house.doorX,
+        y: house.doorY === house.y ? house.y + 1 : house.y + house.h - 2,
+      };
+      sim.houseUntil = 0;
+      sim.enteredHouse = false;
+    }
+  }
   else explore(sim);
   rememberExplored(sim);
   if (sim.mode !== "village") {
@@ -572,15 +621,16 @@ export function stepSim(sim: Sim): void {
 }
 
 export function modeLabel(mode: CombatMode): string {
-  if (mode === "direct") return "Strid i världen";
-  if (mode === "turns") return "Turbaserad strid";
-  if (mode === "returning") return "Återvänder till byn";
-  if (mode === "village") return "I byn";
-  return "Vandrar";
+  if (mode === "direct") return "Battle in the world";
+  if (mode === "turns") return "Turn-based battle";
+  if (mode === "returning") return "Returning to the village";
+  if (mode === "village") return "In the village";
+  return "Wandering";
 }
 
 export function placeLabel(sim: Sim): string {
-  return BIOME_SV[biomeAt(sim.world, hero(sim).x, hero(sim).y)] ?? "Okänt";
+  if (isInsideHouse(sim.world, hero(sim).x, hero(sim).y)) return "Inside a house";
+  return BIOME_SV[biomeAt(sim.world, hero(sim).x, hero(sim).y)] ?? "Unknown";
 }
 
 export function classLabel(sim: Sim): string {

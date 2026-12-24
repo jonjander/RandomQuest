@@ -69,7 +69,7 @@ export function localLeaderboard(): LeaderRow[] {
   const save = loadLocalSave();
   if (!save) return [];
   return [{
-    displayName: "Du",
+    displayName: "You",
     heroName: save.hero.name,
     race: save.hero.race,
     classId: save.hero.classId,

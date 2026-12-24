@@ -5,16 +5,57 @@ import { catalogCounts, getCatalog } from "@/game/catalog";
 import { createSave, emptyAttributes, pointsSpent, debuffPoints, BASE_POINTS, ATTR_MAX, ATTR_MIN } from "@/game/hero";
 import { ATTRIBUTE_SV, CLASS_SV, DEBUFFS, KIND_SV, RACE_SV, RARITY_SV } from "@/game/names";
 import { countExplored } from "@/game/fog";
-import { drawFullMap, drawMinimap, drawWorld } from "@/game/render";
+import { drawFullMap, drawItemIcon, drawMinimap, drawWorld } from "@/game/render";
 import { loadLocalSave, localLeaderboard, writeLocalSave, type LeaderRow } from "@/game/save";
 import { createSim, modeLabel, placeLabel, stepSim, type Sim } from "@/game/sim";
-import { ATTRIBUTE_IDS, type Attributes, type ClassId, type RaceId, type SaveBlob } from "@/game/types";
+import { isInsideHouse } from "@/game/world";
+import { ATTRIBUTE_IDS, type Attributes, type ClassId, type ItemDef, type RaceId, type SaveBlob } from "@/game/types";
 import { formatXp, levelFromXp } from "@/game/xp";
 
 const RACES = Object.keys(RACE_SV) as RaceId[];
 const CLASSES = Object.keys(CLASS_SV) as ClassId[];
 
 type Tab = "inventory" | "level" | "stats" | "attrs" | "board";
+
+function ItemIcon({
+  item,
+  qty,
+  equipped,
+  selected,
+  onClick,
+}: {
+  item: ItemDef | undefined;
+  qty?: number;
+  equipped?: boolean;
+  selected?: boolean;
+  onClick: () => void;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    if (!item) {
+      ctx.fillStyle = "#24180f";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+    drawItemIcon(ctx, item.kind, item.id, item.rarity);
+  }, [item]);
+  return (
+    <button
+      type="button"
+      className={`item-icon${selected ? " selected" : ""}${equipped ? " equipped" : ""}`}
+      onClick={onClick}
+      aria-label={item ? item.name : "Empty slot"}
+      data-item={item?.id ?? ""}
+      data-equipped={equipped ? "yes" : "no"}
+    >
+      <canvas ref={ref} width={32} height={32} />
+      {qty && qty > 1 ? <span className="qty">{qty}</span> : null}
+    </button>
+  );
+}
 
 export function GameApp() {
   const [ready, setReady] = useState(false);
@@ -27,8 +68,8 @@ export function GameApp() {
 
   if (!ready) {
     return (
-      <main className="shell">
-        <p>Laddar sparat äventyr…</p>
+      <main className="boot">
+        <p>Loading saved adventure…</p>
       </main>
     );
   }
@@ -63,13 +104,13 @@ function Creation({ onStart }: { onStart: (save: SaveBlob) => void }) {
   }
 
   return (
-    <main className="shell">
+    <main className="creation">
       <h1>Random Quest</h1>
-      <p className="muted">Skapa hjälten. Därefter spelar världen själv. Du kan bara titta och läsa.</p>
-      <section className="panel">
+      <p className="muted">Create the hero. After that the world plays itself. You can only watch and read.</p>
+      <section className="panel creation-panel">
         <div className="row creation-fields">
           <label>
-            Ras
+            Race
             <select value={race} onChange={(event) => setRace(event.target.value as RaceId)}>
               {RACES.map((id) => (
                 <option key={id} value={id}>{RACE_SV[id]}</option>
@@ -77,7 +118,7 @@ function Creation({ onStart }: { onStart: (save: SaveBlob) => void }) {
             </select>
           </label>
           <label>
-            Klass
+            Class
             <select value={classId} onChange={(event) => setClassId(event.target.value as ClassId)}>
               {CLASSES.map((id) => (
                 <option key={id} value={id}>{CLASS_SV[id]}</option>
@@ -85,24 +126,24 @@ function Creation({ onStart }: { onStart: (save: SaveBlob) => void }) {
             </select>
           </label>
           <label>
-            Ålder
+            Age
             <input type="number" min={16} max={80} value={age} onChange={(event) => setAge(Math.max(16, Math.min(80, Number(event.target.value) || 16)))} />
           </label>
         </div>
-        <h2>Egenskaper</h2>
-        <p>Poäng kvar: {left} av {pool}</p>
+        <h2>Attributes</h2>
+        <p>Points left: {left} of {pool}</p>
         <div className="attr-grid">
           {ATTRIBUTE_IDS.map((id) => (
             <div key={id} className="attr-row">
               <span>{ATTRIBUTE_SV[id]}</span>
-              <button type="button" onClick={() => bump(id, -1)} aria-label={`Sänk ${ATTRIBUTE_SV[id]}`}>-</button>
+              <button type="button" onClick={() => bump(id, -1)} aria-label={`Lower ${ATTRIBUTE_SV[id]}`}>-</button>
               <span>{attrs[id]}</span>
-              <button type="button" onClick={() => bump(id, 1)} aria-label={`Höj ${ATTRIBUTE_SV[id]}`}>+</button>
+              <button type="button" onClick={() => bump(id, 1)} aria-label={`Raise ${ATTRIBUTE_SV[id]}`}>+</button>
             </div>
           ))}
         </div>
-        <h2>Nackdelar</h2>
-        <p className="muted">Valfria. Varje nackdel ger extra egenskapspoäng.</p>
+        <h2>Debuffs</h2>
+        <p className="muted">Optional. Each debuff grants extra attribute points.</p>
         {DEBUFFS.map((debuff) => (
           <label key={debuff.id} className="debuff">
             <input
@@ -124,7 +165,7 @@ function Creation({ onStart }: { onStart: (save: SaveBlob) => void }) {
               onStart(createSave({ race, classId, age, attributes: attrs, debuffs, worldSeed }));
             }}
           >
-            Börja äventyret
+            Begin the adventure
           </button>
         </p>
       </section>
@@ -133,14 +174,17 @@ function Creation({ onStart }: { onStart: (save: SaveBlob) => void }) {
 }
 
 function Watch({ save }: { save: SaveBlob }) {
+  const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
   const mapRef = useRef<HTMLCanvasElement>(null);
   const simRef = useRef<Sim | null>(null);
   const [tab, setTab] = useState<Tab>("inventory");
+  const [hudOpen, setHudOpen] = useState(true);
   const [hud, setHud] = useState(save.hero);
-  const [mode, setMode] = useState("Vandrar");
-  const [place, setPlace] = useState("By");
+  const [mode, setMode] = useState("Wandering");
+  const [place, setPlace] = useState("Village");
+  const [inside, setInside] = useState(false);
   const [log, setLog] = useState(save.log);
   const [battle, setBattle] = useState<{ title: string; lines: string[] } | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
@@ -148,6 +192,7 @@ function Watch({ save }: { save: SaveBlob }) {
   const [quests, setQuests] = useState(save.quests ?? []);
   const [questsDone, setQuestsDone] = useState(save.questsDone ?? 0);
   const [board, setBoard] = useState<LeaderRow[]>([]);
+  const [selectedId, setSelectedId] = useState<number | null>(save.hero.weaponId);
   const counts = useMemo(() => catalogCounts(), []);
 
   useEffect(() => {
@@ -162,6 +207,7 @@ function Watch({ save }: { save: SaveBlob }) {
       setHud({ ...current.save.hero, inventory: [...current.save.hero.inventory], attributes: { ...current.save.hero.attributes } });
       setMode(modeLabel(current.mode));
       setPlace(placeLabel(current));
+      setInside(isInsideHouse(current.world, current.save.hero.x, current.save.hero.y));
       setLog([...current.save.log]);
       setBattle(current.battle ? { title: current.battle.title, lines: [...current.battle.lines] } : null);
       setExploredCount(countExplored(current.explored));
@@ -177,6 +223,23 @@ function Watch({ save }: { save: SaveBlob }) {
       window.clearInterval(timer);
     };
   }, [save]);
+
+  useEffect(() => {
+    const resize = () => {
+      const canvas = canvasRef.current;
+      const stage = stageRef.current;
+      if (!canvas || !stage) return;
+      const width = Math.max(1, Math.floor(stage.clientWidth));
+      const height = Math.max(1, Math.floor(stage.clientHeight));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
 
   useEffect(() => {
     let raf = 0;
@@ -205,152 +268,191 @@ function Watch({ save }: { save: SaveBlob }) {
   const progress = levelFromXp(hud.xp);
   const catalog = getCatalog();
   const weapon = catalog.itemById.get(hud.weaponId);
+  const armor = hud.armorId ? catalog.itemById.get(hud.armorId) : undefined;
+  const selected = selectedId ? catalog.itemById.get(selectedId) : undefined;
+  const selectedSlot = hud.inventory.find((slot) => slot.itemId === selectedId);
 
   return (
-    <main className="shell">
-      <h1>Random Quest</h1>
-      <p className="muted">
-        {hud.name}, {RACE_SV[hud.race]} {CLASS_SV[hud.classId]}, {hud.age} år.
-        Världsfrö {save.worldSeed}. Katalogen har {counts.monsters} monster, {counts.items} föremål och {counts.weapons} vapen.
-      </p>
-      <div className="play">
-        <section className={mapOpen ? "panel stage map-open" : "panel stage"}>
-          <canvas ref={canvasRef} className="world-canvas" width={640} height={448} aria-label="Världskarta" />
-          {battle && !mapOpen && (
-            <div className="turnbox">
-              <strong>{battle.title}</strong>
-              {battle.lines.map((line, index) => <div key={index}>{line}</div>)}
-            </div>
-          )}
-          {mapOpen && (
-            <div className="mapbox">
-              <div className="row maphead">
-                <strong>Karta</strong>
-                <span className="muted">Utforskat: {exploredCount} rutor. Resten är dold.</span>
-                <button type="button" onClick={() => setMapOpen(false)}>Stäng kartan</button>
-              </div>
-              <div className="map-frame">
-                <canvas ref={mapRef} className="map-canvas" width={384} height={384} aria-label="Utforskad karta" />
-              </div>
-            </div>
-          )}
-        </section>
-        <section className="panel side">
+    <main className="game" data-inside={inside ? "yes" : "no"} data-place={place}>
+      <div className="stage-full" ref={stageRef}>
+        <canvas ref={canvasRef} className="world-canvas" width={1280} height={800} aria-label="World map" />
+      </div>
+
+      <header className="hud-top">
+        <div>
+          <strong>Random Quest</strong>
+          <span>{hud.name}, {RACE_SV[hud.race]} {CLASS_SV[hud.classId]}, age {hud.age}</span>
+        </div>
+        <div className="hud-vitals">
+          <span>{mode}</span>
+          <span>{place} · {hud.x},{hud.y}</span>
+          <span>HP {hud.hp}/{hud.maxHp}</span>
+          <span>MP {hud.mp}/{hud.maxMp}</span>
+          <span>Lv {hud.level} · XP {formatXp(hud.xp)}</span>
+        </div>
+        <button type="button" onClick={() => setHudOpen((open) => !open)}>{hudOpen ? "Hide panels" : "Show panels"}</button>
+      </header>
+
+      {battle && !mapOpen && (
+        <div className="battle-overlay" data-battle="open">
+          <strong>{battle.title}</strong>
+          {battle.lines.map((line, index) => <div key={index}>{line}</div>)}
+        </div>
+      )}
+
+      {hudOpen && (
+        <aside className="hud-side">
           <h2>{mode}</h2>
-          {battle && (
-            <div className="battlepanel" data-battle="open">
-              <strong>{battle.title}</strong>
-              {battle.lines.map((line, index) => <div key={index}>{line}</div>)}
-            </div>
-          )}
-          <p>{place} · ruta {hud.x},{hud.y}</p>
-          <p>Liv {hud.hp}/{hud.maxHp}</p>
+          <p className="muted">World seed {save.worldSeed}. Catalog: {counts.monsters} monsters, {counts.items} items, {counts.weapons} weapons.</p>
           <div className="bar"><span style={{ width: `${(hud.hp / hud.maxHp) * 100}%`, background: "var(--danger)" }} /></div>
-          <p>Mana {hud.mp}/{hud.maxMp}</p>
+          <p>Health {hud.hp}/{hud.maxHp}</p>
           <div className="bar"><span style={{ width: `${(hud.mp / Math.max(1, hud.maxMp)) * 100}%`, background: "#3a4860" }} /></div>
-          <p>Nivå {hud.level} · EP {formatXp(hud.xp)}</p>
-          <p className="muted">Till nästa nivå: {formatXp(progress.into)} / {formatXp(progress.need)}</p>
+          <p>Mana {hud.mp}/{hud.maxMp}</p>
+          <p className="muted">To next level: {formatXp(progress.into)} / {formatXp(progress.need)}</p>
           <div className="bar"><span style={{ width: `${(progress.into / progress.need) * 100}%`, background: "var(--ok)" }} /></div>
-          <p>Guld {hud.gold} · vapen {weapon?.name ?? "Inget"}{weapon?.rarity ? ` (${RARITY_SV[weapon.rarity]})` : ""}</p>
-          <h3>Uppdrag</h3>
+          <p>Gold {hud.gold}</p>
+          <h3>Quests</h3>
           <ul className="quests" data-quests={quests.length}>
-            {quests.length === 0 && <li>Inga aktiva uppdrag.</li>}
+            {quests.length === 0 && <li>No active quests.</li>}
             {quests.map((quest) => (
               <li key={quest.id}>
                 {quest.complete ? "[x]" : "[ ]"} {quest.title}
                 {" "}({quest.progress}/{quest.needed}) · {quest.npc}
-                {" "}· belöning {quest.rewardKind === "money" ? `${quest.rewardGold} guld` : quest.rewardKind === "weapon" ? "vapen" : "rustning"}
+                {" "}· reward {quest.rewardKind === "money" ? `${quest.rewardGold} gold` : quest.rewardKind === "weapon" ? "weapon" : "armor"}
               </li>
             ))}
           </ul>
-          <p className="muted">Klara uppdrag: {questsDone}. Högst 3 aktiva.</p>
-          <h3>Minikarta</h3>
-          <p className="muted" data-explored={exploredCount}>Utforskat {exploredCount} av {96 * 96} rutor</p>
-          <canvas ref={miniRef} className="mini-canvas" width={192} height={192} aria-label="Minikarta" />
+          <p className="muted">Quests finished: {questsDone}. At most 3 active.</p>
+          <h3>Minimap</h3>
+          <p className="muted" data-explored={exploredCount}>Explored {exploredCount} of {96 * 96} tiles</p>
+          <canvas ref={miniRef} className="mini-canvas" width={192} height={192} aria-label="Minimap" />
           <p>
-            <button type="button" onClick={() => setMapOpen(true)}>Öppna kartan</button>
+            <button type="button" onClick={() => setMapOpen(true)}>Open map</button>
           </p>
-          <h3>Händelser</h3>
+          <h3>Events</h3>
           <div className="log" data-log="events">
             {log.map((line, index) => <div key={index}>{line}</div>)}
           </div>
-        </section>
-      </div>
-      <section className="panel" style={{ marginTop: 10 }}>
-        <div className="tabs">
-          <button type="button" className={tab === "inventory" ? "active" : ""} onClick={() => setTab("inventory")}>Inventering</button>
-          <button type="button" className={tab === "level" ? "active" : ""} onClick={() => setTab("level")}>Nivå</button>
-          <button type="button" className={tab === "stats" ? "active" : ""} onClick={() => setTab("stats")}>Statistik</button>
-          <button type="button" className={tab === "attrs" ? "active" : ""} onClick={() => setTab("attrs")}>Egenskaper</button>
-          <button type="button" className={tab === "board" ? "active" : ""} onClick={() => setTab("board")}>Topplista</button>
-        </div>
-        {tab === "inventory" && (
-          <div className="table-wrap">
-          <table>
-            <thead><tr><th>Föremål</th><th>Sort</th><th>Rang</th><th>Antal</th></tr></thead>
-            <tbody>
-              {hud.inventory.map((slot) => {
-                const item = catalog.itemById.get(slot.itemId);
-                return (
-                  <tr key={slot.itemId}>
-                    <td>{item?.name ?? slot.itemId}</td>
-                    <td>{item ? KIND_SV[item.kind] ?? item.kind : "?"}</td>
-                    <td>{item?.rarity ? `${RARITY_SV[item.rarity]}${item.unique ? ", unikt namn" : ""}` : "—"}</td>
-                    <td>{slot.qty}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        </aside>
+      )}
+
+      {hudOpen && (
+        <section className="hud-bottom">
+          <div className="tabs">
+            <button type="button" className={tab === "inventory" ? "active" : ""} onClick={() => setTab("inventory")}>Inventory</button>
+            <button type="button" className={tab === "level" ? "active" : ""} onClick={() => setTab("level")}>Level</button>
+            <button type="button" className={tab === "stats" ? "active" : ""} onClick={() => setTab("stats")}>Stats</button>
+            <button type="button" className={tab === "attrs" ? "active" : ""} onClick={() => setTab("attrs")}>Attributes</button>
+            <button type="button" className={tab === "board" ? "active" : ""} onClick={() => setTab("board")}>Leaderboard</button>
           </div>
-        )}
-        {tab === "level" && (
-          <div>
-            <p>Nivå {hud.level}</p>
-            <p>Samlad EP {formatXp(hud.xp)}</p>
-            <p>Kurvan är icke-linjär: varje nivå kräver mer EP än den förra.</p>
-            <p>Topplistan visar bara hjälten som är sparad i den här webbläsaren.</p>
-          </div>
-        )}
-        {tab === "stats" && (
-          <div>
-            <p>Fällda monster: {hud.kills}</p>
-            <p>Plockade byten: {hud.lootCount}</p>
-            <p>Besök i byn: {hud.villageVisits}</p>
-            <p>Guld: {hud.gold}</p>
-            <p>Förgiftad: {hud.poisoned > 0 ? "ja" : "nej"}</p>
-            <p>Biomer: by, slätt, skog, träsk, öken, tundra, berg, kust.</p>
-          </div>
-        )}
-        {tab === "attrs" && (
-          <div className="attr-grid">
-            {ATTRIBUTE_IDS.map((id) => (
-              <div key={id}>{ATTRIBUTE_SV[id]}: {hud.attributes[id]}</div>
-            ))}
-          </div>
-        )}
-        {tab === "board" && (
-          <div className="table-wrap">
-          <p className="muted">Lokal topplista från kaksparningen. Andra spelares resultat visas inte.</p>
-          <table>
-            <thead><tr><th>Spelare</th><th>Hjälte</th><th>Nivå</th><th>EP</th></tr></thead>
-            <tbody>
-              {board.length === 0 && (
-                <tr><td colSpan={4}>Ingen sparad hjälte ännu.</td></tr>
-              )}
-              {board.map((row, index) => (
-                <tr key={index}>
-                  <td>{row.displayName}{row.you ? " (du)" : ""}</td>
-                  <td>{row.heroName}</td>
-                  <td>{row.level}</td>
-                  <td>{formatXp(row.xp)}</td>
-                </tr>
+          {tab === "inventory" && (
+            <div className="inventory" data-inventory="icons">
+              <div className="equip-row" data-equipped="slots">
+                <div>
+                  <span className="muted">Weapon</span>
+                  <ItemIcon item={weapon} equipped selected={selectedId === hud.weaponId} onClick={() => setSelectedId(hud.weaponId)} />
+                </div>
+                <div>
+                  <span className="muted">Armor</span>
+                  <ItemIcon item={armor} equipped={Boolean(armor)} selected={selectedId === hud.armorId} onClick={() => armor && setSelectedId(armor.id)} />
+                </div>
+              </div>
+              <div className="icon-grid">
+                {hud.inventory.map((slot) => {
+                  const item = catalog.itemById.get(slot.itemId);
+                  const equipped = slot.itemId === hud.weaponId || slot.itemId === hud.armorId;
+                  return (
+                    <ItemIcon
+                      key={slot.itemId}
+                      item={item}
+                      qty={slot.qty}
+                      equipped={equipped}
+                      selected={selectedId === slot.itemId}
+                      onClick={() => setSelectedId(slot.itemId)}
+                    />
+                  );
+                })}
+              </div>
+              <div className="item-stats" data-item-stats={selected?.id ?? ""}>
+                {selected ? (
+                  <>
+                    <strong>{selected.name}</strong>
+                    <p>{KIND_SV[selected.kind] ?? selected.kind} · level {selected.level} · power {selected.power} · value {selected.value} gold</p>
+                    <p>
+                      {selected.rarity ? RARITY_SV[selected.rarity] : "common"}
+                      {selected.unique ? ", unique name" : ""}
+                      {selected.element ? ` · ${selected.element}` : ""}
+                      {selectedSlot ? ` · carried ${selectedSlot.qty}` : ""}
+                      {selected.id === hud.weaponId || selected.id === hud.armorId ? " · equipped" : ""}
+                    </p>
+                  </>
+                ) : (
+                  <p>Select an item to read its stats. Clicking only inspects.</p>
+                )}
+              </div>
+            </div>
+          )}
+          {tab === "level" && (
+            <div>
+              <p>Level {hud.level}</p>
+              <p>Total XP {formatXp(hud.xp)}</p>
+              <p>The curve is non-linear: each level needs more XP than the last.</p>
+              <p>The leaderboard shows only the hero saved in this browser.</p>
+            </div>
+          )}
+          {tab === "stats" && (
+            <div>
+              <p>Monsters felled: {hud.kills}</p>
+              <p>Loot taken: {hud.lootCount}</p>
+              <p>Village visits: {hud.villageVisits}</p>
+              <p>Gold: {hud.gold}</p>
+              <p>Poisoned: {hud.poisoned > 0 ? "yes" : "no"}</p>
+              <p>Biomes: village, plains, forest, swamp, desert, tundra, mountain, coast.</p>
+            </div>
+          )}
+          {tab === "attrs" && (
+            <div className="attr-grid">
+              {ATTRIBUTE_IDS.map((id) => (
+                <div key={id}>{ATTRIBUTE_SV[id]}: {hud.attributes[id]}</div>
               ))}
-            </tbody>
-          </table>
+            </div>
+          )}
+          {tab === "board" && (
+            <div>
+              <p className="muted">Local leaderboard from the cookie save. Other players' scores are not shown.</p>
+              <table>
+                <thead><tr><th>Player</th><th>Hero</th><th>Level</th><th>XP</th></tr></thead>
+                <tbody>
+                  {board.length === 0 && (
+                    <tr><td colSpan={4}>No saved hero yet.</td></tr>
+                  )}
+                  {board.map((row, index) => (
+                    <tr key={index}>
+                      <td>{row.displayName}{row.you ? " (you)" : ""}</td>
+                      <td>{row.heroName}</td>
+                      <td>{row.level}</td>
+                      <td>{formatXp(row.xp)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {mapOpen && (
+        <div className="mapbox">
+          <div className="row maphead">
+            <strong>Map</strong>
+            <span className="muted">Explored: {exploredCount} tiles. The rest is hidden.</span>
+            <button type="button" onClick={() => setMapOpen(false)}>Close map</button>
           </div>
-        )}
-      </section>
+          <div className="map-frame">
+            <canvas ref={mapRef} className="map-canvas" width={384} height={384} aria-label="Explored map" />
+          </div>
+        </div>
+      )}
     </main>
   );
 }

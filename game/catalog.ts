@@ -1,46 +1,46 @@
 import { rngFrom, pick, irange } from "./rng";
 import type { BiomeId, ItemDef, ItemKind, MonsterDef, PoisonDef, SpellDef } from "./types";
 
-const WEAPON_PREFIX = ["Rostig", "Vass", "Tung", "Smidig", "Förgylld", "Gammal", "Blodig", "Isig", "Glödande", "Vigd", "Förbannad", "Enkel", "Kunglig", "Vild", "Tyst"];
-const WEAPON_CORE = ["svärd", "yxa", "klubba", "dolk", "spjut", "stav", "båge", "armborst", "lie", "hammare", "piska", "kastkniv", "lans", "kroksabel", "morgonstjärna", "pilbåge", "stridsklubba", "kortsvärd", "långsvärd", "stridsyxa"];
-const WEAPON_SUFFIX = ["av järn", "av stål", "av ben", "av silver", "av ek", "från norr", "från kärret", "med runor", "med taggar", "utan namn", "av dvärgasmide", "av alvträ", "från ruinen", "med giftspets", "av månsten"];
+const WEAPON_PREFIX = ["Rusty", "Sharp", "Heavy", "Nimble", "Gilded", "Old", "Bloody", "Icy", "Glowing", "Blessed", "Cursed", "Plain", "Royal", "Wild", "Silent"];
+const WEAPON_CORE = ["sword", "axe", "club", "dagger", "spear", "staff", "bow", "crossbow", "scythe", "hammer", "whip", "knife", "lance", "saber", "flail", "longbow", "mace", "shortsword", "greatsword", "battleaxe"];
+const WEAPON_SUFFIX = ["of iron", "of steel", "of bone", "of silver", "of oak", "of the north", "of the marsh", "with runes", "with spikes", "with no name", "of dwarf work", "of elf wood", "of the ruin", "with a poisoned tip", "of moonstone"];
 
-const ARMOR_PREFIX = ["Lappad", "Nitad", "Mjuk", "Tung", "Lätt", "Vigd", "Mörk", "Blank"];
-const ARMOR_CORE = ["läderrustning", "ringbrynja", "plåt", "mantel", "huva", "sköld", "handskar", "stövlar", "hjälm", "bälte"];
-const ARMOR_SUFFIX = ["från byn", "av vargskinn", "av fjäll", "med spännen", "från vakten", "av bark"];
+const ARMOR_PREFIX = ["Patched", "Riveted", "Soft", "Heavy", "Light", "Blessed", "Dark", "Bright"];
+const ARMOR_CORE = ["leather", "mail", "plate", "cloak", "hood", "shield", "gloves", "boots", "helm", "belt"];
+const ARMOR_SUFFIX = ["of the village", "of wolf hide", "of scale", "with buckles", "of the watch", "of bark"];
 
-const POTION_PREFIX = ["Liten", "Klar", "Grumlig", "Varm", "Kall", "Söt", "Besk"];
-const POTION_CORE = ["hälsodryck", "manadryck", "motgift", "styrkedryck", "snabbhetsdryck", "skyddsdryck"];
-const POTION_SUFFIX = ["i flaska", "i lägel", "i kristall", "från örtagården", "från alkemisten"];
+const POTION_PREFIX = ["Small", "Clear", "Cloudy", "Warm", "Cold", "Sweet", "Bitter"];
+const POTION_CORE = ["healing draught", "mana draught", "antidote", "strength draught", "swift draught", "ward draught"];
+const POTION_SUFFIX = ["in a flask", "in a skin", "in crystal", "from the herb garden", "from the alchemist"];
 
-const POISON_PREFIX = ["Svag", "Stark", "Smygande", "Frätande", "Sövande", "Brännande"];
-const POISON_CORE = ["ormgift", "spindelgift", "kärrextrakt", "nattört", "svampolja", "skorpiongift"];
-const POISON_SUFFIX = ["på nål", "i dosa", "på klinga", "i rök", "från träsket"];
+const POISON_PREFIX = ["Weak", "Strong", "Creeping", "Caustic", "Sleeping", "Burning"];
+const POISON_CORE = ["snake venom", "spider venom", "marsh extract", "night herb", "mushroom oil", "scorpion venom"];
+const POISON_SUFFIX = ["on a needle", "in a tin", "on a blade", "in smoke", "from the swamp"];
 
-const SCROLL_PREFIX = ["Blekt", "Vikt", "Förseglat", "Gammalt", "Lysande"];
-const SCROLL_CORE = ["pergament", "rulle", "blad", "tecken", "besvärjelse"];
-const SCROLL_SUFFIX = ["om eld", "om is", "om läkning", "om skugga", "om blixt", "om jord"];
+const SCROLL_PREFIX = ["Faded", "Folded", "Sealed", "Old", "Glowing"];
+const SCROLL_CORE = ["parchment", "scroll", "leaf", "sigil", "charm"];
+const SCROLL_SUFFIX = ["of fire", "of ice", "of healing", "of shadow", "of lightning", "of earth"];
 
-const MAT_PREFIX = ["Rå", "Fin", "Torr", "Våt", "Glänsande", "Skör"];
-const MAT_CORE = ["ört", "malm", "skinn", "kristall", "fjäder", "rot", "svamp", "sten", "tyg", "ben"];
-const MAT_SUFFIX = ["från skogen", "från berget", "från kusten", "från slätten", "från tundran"];
+const MAT_PREFIX = ["Raw", "Fine", "Dry", "Wet", "Shining", "Brittle"];
+const MAT_CORE = ["herb", "ore", "hide", "crystal", "feather", "root", "mushroom", "stone", "cloth", "bone"];
+const MAT_SUFFIX = ["from the forest", "from the mountain", "from the coast", "from the plains", "from the tundra"];
 
-const TRINKET_PREFIX = ["Liten", "Sprucken", "Helig", "Konstig", "Billig"];
-const TRINKET_CORE = ["ring", "amulett", "mynt", "tärning", "fjäderpenna", "spegel", "nyckel", "docka"];
-const TRINKET_SUFFIX = ["utan kraft", "med märke", "från en resande", "av koppar", "av tenn"];
+const TRINKET_PREFIX = ["Small", "Cracked", "Holy", "Strange", "Cheap"];
+const TRINKET_CORE = ["ring", "amulet", "coin", "die", "quill", "mirror", "key", "doll"];
+const TRINKET_SUFFIX = ["with no power", "with a mark", "from a traveler", "of copper", "of tin"];
 
-const MONSTER_PREFIX = ["Ung", "Vild", "Hungrig", "Gammal", "Pansrad", "Skugg", "Kärr", "Berg", "Natt", "Frost", "Sand", "Svedd", "Galen", "Tyst"];
-const MONSTER_CORE = ["varg", "goblin", "skelett", "spindel", "orm", "björn", "bandit", "and", "troll", "ödla", "kråka", "slam", "geting", "varulv", "harpya", "golem", "gast", "orre", "skorpion", "drakeunge"];
-const MONSTER_SUFFIX = ["från skogen", "från slätten", "från kärret", "från öknen", "från berget", "från tundran", "från kusten", "vid vägen", "i dimman", "under jorden"];
+const MONSTER_PREFIX = ["Young", "Wild", "Hungry", "Old", "Armored", "Shade", "Marsh", "Mountain", "Night", "Frost", "Sand", "Scorched", "Mad", "Silent"];
+const MONSTER_CORE = ["wolf", "goblin", "skeleton", "spider", "snake", "bear", "bandit", "spirit", "troll", "lizard", "crow", "slime", "wasp", "werewolf", "harpy", "golem", "wraith", "grouse", "scorpion", "whelp"];
+const MONSTER_SUFFIX = ["of the forest", "of the plains", "of the marsh", "of the desert", "of the mountain", "of the tundra", "of the coast", "by the road", "in the mist", "underground"];
 
-const SPELL_PREFIX = ["Liten", "Skarp", "Viskad", "Tung", "Snabb", "Kall", "Het"];
-const SPELL_CORE = ["gnista", "blixt", "frost", "läkning", "sköld", "stötpil", "eldklot", "skugga", "jordstöt", "vind"];
-const SPELL_SUFFIX = ["novis", "lärling", "mästare", "från tornet", "från templet"];
+const SPELL_PREFIX = ["Small", "Sharp", "Whispered", "Heavy", "Quick", "Cold", "Hot"];
+const SPELL_CORE = ["spark", "bolt", "frost", "heal", "ward", "dart", "fireball", "shade", "quake", "wind"];
+const SPELL_SUFFIX = ["novice", "apprentice", "master", "of the tower", "of the temple"];
 
 const BIOMES: BiomeId[] = ["plains", "forest", "swamp", "desert", "tundra", "mountain", "coast"];
-const ELEMENTS = ["eld", "is", "blixt", "gift", "helig", "skugga", "jord"];
-const UNIQUE_FIRST = ["Ask", "Natt", "Storm", "Grav", "Sol", "Is", "Blod", "Dim", "Kung", "Ravn", "Eld", "Mån"];
-const UNIQUE_SECOND = ["eggen", "väktaren", "tanden", "sången", "klon", "hammaren", "bågen", "spjutet", "yxan", "staven", "klingen", "udden"];
+const ELEMENTS = ["fire", "ice", "lightning", "poison", "holy", "shadow", "earth"];
+const UNIQUE_FIRST = ["Ash", "Night", "Storm", "Grave", "Sun", "Ice", "Blood", "Mist", "King", "Raven", "Ember", "Moon"];
+const UNIQUE_SECOND = ["edge", "warden", "fang", "song", "claw", "hammer", "bow", "spear", "axe", "staff", "blade", "point"];
 
 function rarityFor(index: number): ItemDef["rarity"] {
   if (index % 40 === 0) return "legendary";

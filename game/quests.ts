@@ -8,10 +8,10 @@ import type { MonsterActor } from "./sim";
 export const MAX_QUESTS = 3;
 
 const NPCS = [
-  { name: "Smedjan Brynja", kind: "fetch" as const },
-  { name: "Jägaren Holm", kind: "kill" as const },
-  { name: "Örtkvinnan Disa", kind: "fetch" as const },
-  { name: "Vakten Sten", kind: "kill" as const },
+  { name: "Brynja the Smith", kind: "fetch" as const },
+  { name: "Holm the Hunter", kind: "kill" as const },
+  { name: "Disa the Herbalist", kind: "fetch" as const },
+  { name: "Sten the Guard", kind: "kill" as const },
 ];
 
 function rewardFor(hero: Hero, seed: number, salt: string): Pick<Quest, "rewardKind" | "rewardItemId" | "rewardGold"> {
@@ -74,7 +74,7 @@ export function offerQuests(save: SaveBlob, world: WorldMap, monsters: MonsterAc
         id,
         npc: npc.name,
         kind: "kill",
-        title: `Fäll ${needed}x ${monster.name}`,
+        title: `Slay ${needed}x ${monster.name}`,
         targetId: monster.id,
         targetName: monster.name,
         needed,
@@ -84,7 +84,7 @@ export function offerQuests(save: SaveBlob, world: WorldMap, monsters: MonsterAc
         cacheY: null,
         complete: false,
       });
-      lines.push(`${npc.name} ger uppdrag: fäll ${needed}x ${monster.name}.`);
+      lines.push(`${npc.name} offers a quest: slay ${needed}x ${monster.name}.`);
     } else {
       const pool = catalog.items.filter((item) => item.kind !== "weapon" && item.level <= save.hero.level + 3);
       const item = pool[(save.worldSeed + guard * 17) % Math.max(1, pool.length)] ?? catalog.items[10]!;
@@ -94,7 +94,7 @@ export function offerQuests(save: SaveBlob, world: WorldMap, monsters: MonsterAc
         id,
         npc: npc.name,
         kind: "fetch",
-        title: `Hitta ${item.name}`,
+        title: `Find ${item.name}`,
         targetId: item.id,
         targetName: item.name,
         needed: 1,
@@ -104,7 +104,7 @@ export function offerQuests(save: SaveBlob, world: WorldMap, monsters: MonsterAc
         cacheY: cache.y,
         complete: false,
       });
-      lines.push(`${npc.name} ger uppdrag: hitta ${item.name}.`);
+      lines.push(`${npc.name} offers a quest: find ${item.name}.`);
     }
   }
   return lines;
@@ -115,10 +115,10 @@ export function noteKill(save: SaveBlob, monsterId: number): string[] {
   for (const quest of ensureQuests(save)) {
     if (quest.kind !== "kill" || quest.complete || quest.targetId !== monsterId) continue;
     quest.progress = Math.min(quest.needed, quest.progress + 1);
-    lines.push(`Uppdrag: ${quest.progress}/${quest.needed} ${quest.targetName}.`);
+    lines.push(`Quest: ${quest.progress}/${quest.needed} ${quest.targetName}.`);
     if (quest.progress >= quest.needed) {
       quest.complete = true;
-      lines.push(`Uppdraget "${quest.title}" är klart. Återvänd till ${quest.npc}.`);
+      lines.push(`Quest "${quest.title}" is complete. Return to ${quest.npc}.`);
     }
   }
   return lines;
@@ -135,8 +135,8 @@ export function noteFetch(save: SaveBlob, x: number, y: number): string[] {
     if (onCache && !carried) hero.inventory.push({ itemId: quest.targetId, qty: 1 });
     quest.progress = quest.needed;
     quest.complete = true;
-    lines.push(`${hero.name} hittar ${quest.targetName}.`);
-    lines.push(`Uppdraget "${quest.title}" är klart. Återvänd till ${quest.npc}.`);
+    lines.push(`${hero.name} finds ${quest.targetName}.`);
+    lines.push(`Quest "${quest.title}" is complete. Return to ${quest.npc}.`);
   }
   return lines;
 }
@@ -167,7 +167,7 @@ export function turnInQuests(save: SaveBlob): string[] {
     }
     if (quest.rewardKind === "money") {
       save.hero.gold += quest.rewardGold;
-      lines.push(`${quest.npc} belönar ${save.hero.name} med ${quest.rewardGold} guld.`);
+      lines.push(`${quest.npc} rewards ${save.hero.name} with ${quest.rewardGold} gold.`);
     } else if (quest.rewardItemId) {
       const item = catalog.itemById.get(quest.rewardItemId);
       save.hero.inventory.push({ itemId: quest.rewardItemId, qty: 1 });
@@ -178,7 +178,7 @@ export function turnInQuests(save: SaveBlob): string[] {
         save.hero.armorId = item.id;
       }
       const rarity = item?.rarity ? ` (${RARITY_SV[item.rarity]})` : "";
-      lines.push(`${quest.npc} belönar ${save.hero.name} med ${item?.name ?? "ett föremål"}${rarity}.`);
+      lines.push(`${quest.npc} rewards ${save.hero.name} with ${item?.name ?? "an item"}${rarity}.`);
     }
     save.questsDone = (save.questsDone ?? 0) + 1;
   }

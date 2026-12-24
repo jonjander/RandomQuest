@@ -3,17 +3,18 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Random Quest",
-  description: "Ett top-down-äventyr från 90-talet som spelar sig självt.",
+  description: "A self-playing top-down adventure.",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  maximumScale: 1,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="sv">
+    <html lang="en">
       <body>{children}</body>
     </html>
   );

@@ -1,16 +1,16 @@
 # Random Quest
 
-Ett top-down-rollspel som spelar sig självt. Du skapar hjälten och tittar sedan på.
+A top-down role-playing game that plays itself. You create the hero, then watch.
 
-Den publicerade sidan är en statisk GitHub Pages-version:
+The published site is a static GitHub Pages build:
 
 https://jonjander.github.io/RandomQuest/
 
-Sparningen ligger i webbläsaren, först som kaka. Topplistan visar bara den hjälte som är sparad i den här webbläsaren. Det finns ingen delad databas och inga andra spelares resultat.
+The save lives in the browser, first as a cookie. The leaderboard shows only the hero saved in this browser. There is no shared database and other players' scores are not shown.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Bygg den statiska sajten med `npm run build`. Filerna hamnar i `out/`.
+Build the static site with `npm run build`. The files land in `out/`.

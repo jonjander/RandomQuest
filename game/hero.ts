@@ -59,7 +59,7 @@ export function derived(attrs: Attributes, level: number, classId: ClassId) {
   return { maxHp, maxMp };
 }
 
-const HERO_NAMES = ["Ask", "Runa", "Tor", "Siv", "Björn", "Ylva", "Knut", "Freja", "Orm", "Liv"];
+const HERO_NAMES = ["Rowan", "Mira", "Alden", "Sable", "Bram", "Iris", "Quinn", "Tamsin", "Oren", "Lila"];
 
 export function createSave(input: {
   race: RaceId;
@@ -105,7 +105,7 @@ export function createSave(input: {
     worldSeed: input.worldSeed,
     createdAt: Date.now(),
     hero,
-    log: [`${name} lämnar byn för första gången.`],
+    log: [`${name} leaves the village for the first time.`],
   };
 }
 

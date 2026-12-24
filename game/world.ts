@@ -6,10 +6,22 @@ export const VILLAGE_X = 48;
 export const VILLAGE_Y = 48;
 export const TILE = 16;
 
+export type House = {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  doorX: number;
+  doorY: number;
+  style: number;
+};
+
 export type WorldMap = {
   seed: number;
   tiles: TileId[];
   biomes: BiomeId[];
+  houses: House[];
 };
 
 function idx(x: number, y: number): number {
@@ -23,7 +35,7 @@ export function inBounds(x: number, y: number): boolean {
 export function biomeAtNoise(seed: number, x: number, y: number): BiomeId {
   const dx = x - VILLAGE_X;
   const dy = y - VILLAGE_Y;
-  if (dx * dx + dy * dy <= 36) return "village";
+  if (dx * dx + dy * dy <= 121) return "village";
   const height = valueNoise(seed, x, y, 14);
   const moist = valueNoise(seed ^ 0x9e3779b9, x + 40, y - 20, 12);
   const heat = valueNoise(seed ^ 0x85ebca6b, x - 15, y + 30, 16);
@@ -37,13 +49,7 @@ export function biomeAtNoise(seed: number, x: number, y: number): BiomeId {
 }
 
 function tileFor(biome: BiomeId, seed: number, x: number, y: number): TileId {
-  if (biome === "village") {
-    const dx = Math.abs(x - VILLAGE_X);
-    const dy = Math.abs(y - VILLAGE_Y);
-    if (dx <= 1 && dy <= 1) return 8;
-    if ((x + y + seed) % 7 === 0) return 7;
-    return 6;
-  }
+  if (biome === "village") return 10;
   if (biome === "coast") return valueNoise(seed, x, y, 5) < 0.45 ? 5 : 0;
   if (biome === "forest") return 1;
   if (biome === "swamp") return 2;
@@ -51,6 +57,41 @@ function tileFor(biome: BiomeId, seed: number, x: number, y: number): TileId {
   if (biome === "tundra") return 4;
   if (biome === "mountain") return valueNoise(seed ^ 99, x, y, 4) > 0.62 ? 5 : 3;
   return 0;
+}
+
+const HOUSE_SPECS: Array<Omit<House, "id">> = [
+  { x: 42, y: 41, w: 5, h: 4, doorX: 44, doorY: 44, style: 0 },
+  { x: 50, y: 41, w: 5, h: 4, doorX: 52, doorY: 44, style: 1 },
+  { x: 42, y: 51, w: 5, h: 4, doorX: 44, doorY: 51, style: 2 },
+  { x: 50, y: 51, w: 5, h: 4, doorX: 52, doorY: 51, style: 3 },
+];
+
+function stampHouse(tiles: TileId[], house: House): void {
+  for (let y = house.y; y < house.y + house.h; y++) {
+    for (let x = house.x; x < house.x + house.w; x++) {
+      if (!inBounds(x, y)) continue;
+      const edge = x === house.x || y === house.y || x === house.x + house.w - 1 || y === house.y + house.h - 1;
+      tiles[idx(x, y)] = edge ? 7 : 8;
+    }
+  }
+  if (inBounds(house.doorX, house.doorY)) tiles[idx(house.doorX, house.doorY)] = 9;
+}
+
+function stampVillage(tiles: TileId[]): House[] {
+  for (let y = VILLAGE_Y - 11; y <= VILLAGE_Y + 11; y++) {
+    for (let x = VILLAGE_X - 11; x <= VILLAGE_X + 11; x++) {
+      if (!inBounds(x, y)) continue;
+      const dx = x - VILLAGE_X;
+      const dy = y - VILLAGE_Y;
+      if (dx * dx + dy * dy > 121) continue;
+      const path = x === VILLAGE_X || y === VILLAGE_Y || y === 45 || y === 50;
+      tiles[idx(x, y)] = path ? 6 : 10;
+    }
+  }
+  const houses = HOUSE_SPECS.map((spec, id) => ({ ...spec, id }));
+  for (const house of houses) stampHouse(tiles, house);
+  tiles[idx(VILLAGE_X, VILLAGE_Y)] = 6;
+  return houses;
 }
 
 export function generateWorld(seed: number): WorldMap {
@@ -63,7 +104,8 @@ export function generateWorld(seed: number): WorldMap {
       tiles[idx(x, y)] = tileFor(biome, seed, x, y);
     }
   }
-  return { seed, tiles, biomes };
+  const houses = stampVillage(tiles);
+  return { seed, tiles, biomes, houses };
 }
 
 export function tileAt(world: WorldMap, x: number, y: number): TileId {
@@ -78,7 +120,38 @@ export function biomeAt(world: WorldMap, x: number, y: number): BiomeId {
 
 export function walkable(world: WorldMap, x: number, y: number): boolean {
   const tile = tileAt(world, x, y);
-  return tile !== 5;
+  return tile !== 5 && tile !== 7;
+}
+
+export function houseAt(world: WorldMap, x: number, y: number): House | null {
+  for (const house of world.houses) {
+    if (x >= house.x && y >= house.y && x < house.x + house.w && y < house.y + house.h) return house;
+  }
+  return null;
+}
+
+export function isInsideHouse(world: WorldMap, x: number, y: number): boolean {
+  const tile = tileAt(world, x, y);
+  return tile === 8 || tile === 9;
+}
+
+export function treeKind(seed: number, x: number, y: number): number {
+  if (x === 47 && y === 47) return 0;
+  if (x === 49 && y === 47) return 1;
+  if (x === 47 && y === 49) return 2;
+  if (x === 49 && y === 49) return 3;
+  return (x * 13 + y * 7 + seed) % 4;
+}
+
+export function hasTree(world: WorldMap, x: number, y: number): boolean {
+  const tile = tileAt(world, x, y);
+  if (tile === 1) return (x + y + world.seed) % 5 !== 0;
+  if (tile === 2) return (x * 3 + y + world.seed) % 4 === 0;
+  if (tile === 0) return (x * 5 + y * 9 + world.seed) % 11 === 0;
+  if (tile === 10) {
+    return (x === 47 && y === 47) || (x === 49 && y === 47) || (x === 47 && y === 49) || (x === 49 && y === 49);
+  }
+  return false;
 }
 
 export function villageDistance(x: number, y: number): number {
@@ -92,6 +165,11 @@ const DIRS = [
   [0, -1],
 ] as const;
 
+function nearestWalkableTarget(world: WorldMap, x: number, y: number): { x: number; y: number } {
+  if (walkable(world, x, y)) return { x, y };
+  return findNearestWalkable(world, x, y);
+}
+
 export function stepToward(
   world: WorldMap,
   x: number,
@@ -99,17 +177,52 @@ export function stepToward(
   tx: number,
   ty: number,
 ): { x: number; y: number } {
-  if (x === tx && y === ty) return { x, y };
-  let best = { x, y, score: Infinity };
-  for (const [dx, dy] of DIRS) {
-    const nx = x + dx;
-    const ny = y + dy;
-    if (!walkable(world, nx, ny)) continue;
-    const score = Math.abs(nx - tx) + Math.abs(ny - ty);
-    if (score < best.score) best = { x: nx, y: ny, score };
+  const goal = nearestWalkableTarget(world, tx, ty);
+  if (x === goal.x && y === goal.y) return { x, y };
+  const prev = new Int16Array(MAP_SIZE * MAP_SIZE);
+  prev.fill(-1);
+  const qx = new Int16Array(MAP_SIZE * MAP_SIZE);
+  const qy = new Int16Array(MAP_SIZE * MAP_SIZE);
+  let head = 0;
+  let tail = 0;
+  qx[tail] = x;
+  qy[tail] = y;
+  tail += 1;
+  prev[idx(x, y)] = idx(x, y);
+  let found = false;
+  while (head < tail) {
+    const cx = qx[head]!;
+    const cy = qy[head]!;
+    head += 1;
+    if (cx === goal.x && cy === goal.y) {
+      found = true;
+      break;
+    }
+    for (const [dx, dy] of DIRS) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (!inBounds(nx, ny) || !walkable(world, nx, ny)) continue;
+      const id = idx(nx, ny);
+      if (prev[id] !== -1) continue;
+      prev[id] = idx(cx, cy);
+      qx[tail] = nx;
+      qy[tail] = ny;
+      tail += 1;
+    }
   }
-  if (best.score === Infinity) return { x, y };
-  return { x: best.x, y: best.y };
+  if (!found) return { x, y };
+  let cx = goal.x;
+  let cy = goal.y;
+  let px = cx;
+  let py = cy;
+  while (!(cx === x && cy === y)) {
+    px = cx;
+    py = cy;
+    const parent = prev[idx(cx, cy)]!;
+    cx = parent % MAP_SIZE;
+    cy = Math.floor(parent / MAP_SIZE);
+  }
+  return { x: px, y: py };
 }
 
 export function findNearestWalkable(world: WorldMap, x: number, y: number): { x: number; y: number } {
