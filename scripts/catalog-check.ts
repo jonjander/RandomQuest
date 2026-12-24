@@ -1,0 +1,21 @@
+import { catalogCounts, getCatalog } from "../game/catalog";
+
+const counts = catalogCounts();
+const catalog = getCatalog();
+const weaponIds = new Set(catalog.weapons.map((item) => item.id));
+const monsterLevels = new Set(catalog.monsters.map((monster) => monster.level));
+
+if (counts.items < 4000) throw new Error(`items ${counts.items}`);
+if (counts.weapons < 1000) throw new Error(`weapons ${counts.weapons}`);
+if (counts.monsters < 300) throw new Error(`monsters ${counts.monsters}`);
+if (weaponIds.size !== catalog.weapons.length) throw new Error("duplicate weapons");
+if (monsterLevels.size < 20) throw new Error("monster levels too narrow");
+const rarities = new Set(catalog.weapons.map((weapon) => weapon.rarity));
+if (catalog.weapons.some((weapon) => !weapon.rarity)) throw new Error("weapon missing rarity");
+for (const rarity of ["common", "rare", "epic", "legendary"]) {
+  if (!rarities.has(rarity as "common")) throw new Error(`missing rarity ${rarity}`);
+}
+const uniqueNames = catalog.weapons.filter((weapon) => weapon.unique);
+if (uniqueNames.length < 20) throw new Error("too few unique weapon names");
+
+console.log(JSON.stringify({ ...counts, monsterLevels: monsterLevels.size, rarities: [...rarities], uniqueWeapons: uniqueNames.length }, null, 2));
