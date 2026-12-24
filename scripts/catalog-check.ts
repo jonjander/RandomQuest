@@ -12,6 +12,8 @@ if (weaponIds.size !== catalog.weapons.length) throw new Error("duplicate weapon
 if (monsterLevels.size < 20) throw new Error("monster levels too narrow");
 const rarities = new Set(catalog.weapons.map((weapon) => weapon.rarity));
 if (catalog.weapons.some((weapon) => !weapon.rarity)) throw new Error("weapon missing rarity");
+if (catalog.items.some((item) => !item.rarity)) throw new Error("item missing rarity");
+if (catalog.items.some((item) => /#\d+/.test(item.name))) throw new Error("item name still has a #number");
 for (const rarity of ["common", "rare", "epic", "legendary"]) {
   if (!rarities.has(rarity as "common")) throw new Error(`missing rarity ${rarity}`);
 }

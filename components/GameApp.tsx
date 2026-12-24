@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { catalogCounts, getCatalog } from "@/game/catalog";
 import { createSave, emptyAttributes, pointsSpent, debuffPoints, BASE_POINTS, ATTR_MAX, ATTR_MIN } from "@/game/hero";
-import { ATTRIBUTE_SV, CLASS_SV, DEBUFFS, KIND_SV, RACE_SV, RARITY_SV } from "@/game/names";
+import { ATTRIBUTE_SV, CLASS_SV, DEBUFFS, RACE_SV, catalogItemNames, itemClass, itemClassLabel, itemShortStat, itemStatLines, plainName, splitNamedText } from "@/game/names";
 import { countExplored } from "@/game/fog";
 import { drawEmptySlot, drawFullMap, drawItemIcon, drawMenuIcon, drawMinimap, drawWorld, type MapCamera } from "@/game/render";
 import { loadLocalSave, localLeaderboard, writeLocalSave, type LeaderRow } from "@/game/save";
-import { BAG_CAPACITY, createSim, modeLabel, placeLabel, stepSim, type Sim } from "@/game/sim";
+import { BAG_CAPACITY, GOLD_SLOT_ID, createSim, modeLabel, placeLabel, stepSim, type Sim } from "@/game/sim";
 import { isInsideHouse } from "@/game/world";
 import { ATTRIBUTE_IDS, type Attributes, type ClassId, type ItemDef, type RaceId, type SaveBlob } from "@/game/types";
 import { formatXp, levelFromXp } from "@/game/xp";
@@ -50,17 +50,78 @@ function CloseButton({ label, onClick }: { label: string; onClick: () => void })
   );
 }
 
+function ItemName({ item }: { item: ItemDef }) {
+  const rarity = itemClass(item);
+  return (
+    <span className={`item-name rarity-${rarity}`} data-item-name={plainName(item.name)} data-rarity={rarity}>
+      {plainName(item.name)}
+    </span>
+  );
+}
+
+function SpectatorText({ text, names }: { text: string; names: ReturnType<typeof catalogItemNames> }) {
+  return (
+    <>
+      {splitNamedText(text, names).map((part, index) => (
+        part.rarity
+          ? <span key={index} className={`item-name rarity-${part.rarity}`} data-item-name={part.text} data-rarity={part.rarity}>{part.text}</span>
+          : <span key={index}>{part.text}</span>
+      ))}
+    </>
+  );
+}
+
+function GoldIcon({
+  gold,
+  selected,
+  caption,
+  onClick,
+}: {
+  gold: number;
+  selected?: boolean;
+  caption?: boolean;
+  onClick: () => void;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    drawItemIcon(ctx, "gold", 0);
+  }, []);
+  return (
+    <button
+      type="button"
+      className={`item-icon${caption ? " has-caption" : ""}${selected ? " selected" : ""}`}
+      onClick={onClick}
+      aria-label={`Gold, ${gold}`}
+      data-item="gold"
+      data-gold={gold}
+    >
+      <canvas ref={ref} width={96} height={96} />
+      {caption ? (
+        <span className="item-caption">
+          <span className="item-name gold-name">Gold</span>
+          <span className="item-stat" data-gold-amount={gold}>{gold} gold</span>
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 function ItemIcon({
   item,
   qty,
   equipped,
   selected,
+  caption,
   onClick,
 }: {
   item: ItemDef | undefined;
   qty?: number;
   equipped?: boolean;
   selected?: boolean;
+  caption?: boolean;
   onClick: () => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -74,17 +135,25 @@ function ItemIcon({
     }
     drawItemIcon(ctx, item.kind, item.id, item.rarity);
   }, [item]);
+  const rarity = item ? itemClass(item) : undefined;
   return (
     <button
       type="button"
-      className={`item-icon${selected ? " selected" : ""}${equipped ? " equipped" : ""}${item ? "" : " empty"}`}
+      className={`item-icon${selected ? " selected" : ""}${equipped ? " equipped" : ""}${item ? "" : " empty"}${caption && item ? " has-caption" : ""}`}
       onClick={onClick}
-      aria-label={item ? item.name : "Empty slot"}
+      aria-label={item ? `${plainName(item.name)}, ${itemClassLabel(item)}, ${itemShortStat(item)}` : "Empty slot"}
       data-item={item?.id ?? ""}
       data-equipped={equipped ? "yes" : "no"}
+      data-rarity={rarity ?? ""}
     >
       <canvas ref={ref} width={96} height={96} />
       {qty && qty > 1 ? <span className="qty">{qty}</span> : null}
+      {caption && item ? (
+        <span className="item-caption">
+          <ItemName item={item} />
+          <span className="item-stat" data-item-stat={itemShortStat(item)}>{itemShortStat(item)}</span>
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -239,6 +308,7 @@ function Watch({ save }: { save: SaveBlob }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [itemOpen, setItemOpen] = useState(false);
   const counts = useMemo(() => catalogCounts(), []);
+  const itemNames = useMemo(() => catalogItemNames(getCatalog().items), []);
 
   useEffect(() => {
     const sim = createSim(structuredClone(save));
@@ -333,11 +403,12 @@ function Watch({ save }: { save: SaveBlob }) {
   const catalog = getCatalog();
   const weapon = catalog.itemById.get(hud.weaponId);
   const armor = hud.armorId ? catalog.itemById.get(hud.armorId) : undefined;
-  const selected = selectedId ? catalog.itemById.get(selectedId) : undefined;
+  const goldOpen = itemOpen && selectedId === GOLD_SLOT_ID;
+  const selected = selectedId && selectedId !== GOLD_SLOT_ID ? catalog.itemById.get(selectedId) : undefined;
   const selectedSlot = hud.inventory.find((slot) => slot.itemId === selectedId);
   const progress = levelFromXp(hud.xp);
-  const bag = [...hud.inventory];
-  while (bag.length < BAG_SLOTS) bag.push({ itemId: -bag.length - 1, qty: 0 });
+  const bag = hud.inventory.slice(0, BAG_SLOTS - 1);
+  while (bag.length < BAG_SLOTS - 1) bag.push({ itemId: -bag.length - 1, qty: 0 });
   const panelLabel = PANELS.find((entry) => entry.id === panel)?.label ?? "";
 
   return (
@@ -401,7 +472,7 @@ function Watch({ save }: { save: SaveBlob }) {
           )}
           {panel === "log" && (
             <div className="log parchment" data-log="events">
-              {log.map((line, index) => <div key={index}>{line}</div>)}
+              {log.map((line, index) => <div key={index}><SpectatorText text={line} names={itemNames} /></div>)}
             </div>
           )}
           {panel === "quests" && (
@@ -409,12 +480,27 @@ function Watch({ save }: { save: SaveBlob }) {
               {quests.length === 0 && <p>No active quests.</p>}
               {quests.map((quest) => (
                 <article key={quest.id} className={quest.complete ? "quest-card done" : "quest-card"}>
-                  <strong>{quest.title}</strong>
+                  <strong><SpectatorText text={quest.title} names={itemNames} /></strong>
                   <div className="meter quest">
                     <span style={{ width: `${Math.min(100, (quest.progress / Math.max(1, quest.needed)) * 100)}%` }} />
                     <b>{quest.progress}/{quest.needed}</b>
                   </div>
-                  <small>{quest.npc} · {quest.rewardKind === "money" ? `${quest.rewardGold} gold` : quest.rewardKind}</small>
+                  <small>
+                    {quest.npc}
+                    {" · "}
+                    {quest.rewardKind === "money" || !quest.rewardItemId
+                      ? `${quest.rewardGold} gold`
+                      : (() => {
+                        const reward = catalog.itemById.get(quest.rewardItemId);
+                        if (!reward) return quest.rewardKind;
+                        return (
+                          <>
+                            <ItemName item={reward} />
+                            {` · ${itemClassLabel(reward)} · ${itemShortStat(reward)}`}
+                          </>
+                        );
+                      })()}
+                  </small>
                 </article>
               ))}
               <p className="muted">Finished {questsDone}. At most 3 active.</p>
@@ -430,8 +516,8 @@ function Watch({ save }: { save: SaveBlob }) {
             <div className="battle-plate" data-battle={battle ? "open" : "idle"}>
               {battle ? (
                 <>
-                  <strong>{battle.title}</strong>
-                  {battle.lines.map((line, index) => <div key={index}>{line}</div>)}
+                  <strong><SpectatorText text={battle.title} names={itemNames} /></strong>
+                  {battle.lines.map((line, index) => <div key={index}><SpectatorText text={line} names={itemNames} /></div>)}
                 </>
               ) : (
                 <p>No battle right now.</p>
@@ -443,14 +529,15 @@ function Watch({ save }: { save: SaveBlob }) {
               <div className="paperdoll" data-equipped="slots">
                 <div className="equip-slot">
                   <span>Weapon</span>
-                  <ItemIcon item={weapon} equipped selected={itemOpen && selectedId === hud.weaponId} onClick={() => { setSelectedId(hud.weaponId); setItemOpen(true); }} />
+                  <ItemIcon item={weapon} equipped caption selected={itemOpen && selectedId === hud.weaponId} onClick={() => { setSelectedId(hud.weaponId); setItemOpen(true); }} />
                 </div>
                 <div className="equip-slot">
                   <span>Armor</span>
-                  <ItemIcon item={armor} equipped={Boolean(armor)} selected={itemOpen && selectedId === hud.armorId} onClick={() => { if (!armor) return; setSelectedId(armor.id); setItemOpen(true); }} />
+                  <ItemIcon item={armor} equipped={Boolean(armor)} caption selected={itemOpen && selectedId === hud.armorId} onClick={() => { if (!armor) return; setSelectedId(armor.id); setItemOpen(true); }} />
                 </div>
               </div>
               <div className="bag-grid">
+                <GoldIcon gold={hud.gold} caption selected={goldOpen} onClick={() => { setSelectedId(GOLD_SLOT_ID); setItemOpen(true); }} />
                 {bag.map((slot) => {
                   const item = slot.qty > 0 ? catalog.itemById.get(slot.itemId) : undefined;
                   const equipped = Boolean(item && (item.id === hud.weaponId || item.id === hud.armorId));
@@ -460,6 +547,7 @@ function Watch({ save }: { save: SaveBlob }) {
                       item={item}
                       qty={item ? slot.qty : undefined}
                       equipped={equipped}
+                      caption
                       selected={Boolean(item && itemOpen && selectedId === item.id)}
                       onClick={() => { if (!item) return; setSelectedId(item.id); setItemOpen(true); }}
                     />
@@ -509,15 +597,35 @@ function Watch({ save }: { save: SaveBlob }) {
         </section>
       )}
 
+      {goldOpen && panel === "inventory" && (
+        <section className="item-dialog game-frame" data-item-dialog="gold" role="dialog" aria-label="Gold">
+          <CloseButton label="Close item" onClick={() => setItemOpen(false)} />
+          <div className="item-dialog-body">
+            <GoldIcon gold={hud.gold} selected onClick={() => setItemOpen(true)} />
+            <div>
+              <strong><span className="item-name gold-name">Gold</span></strong>
+              <p data-gold-amount={hud.gold}>{hud.gold} gold</p>
+              <p>The purse fills one bag slot.</p>
+            </div>
+          </div>
+        </section>
+      )}
+
       {itemOpen && selected && panel === "inventory" && (
-        <section className="item-dialog game-frame" data-item-dialog={selected.id} role="dialog" aria-label={selected.name}>
+        <section className="item-dialog game-frame" data-item-dialog={selected.id} role="dialog" aria-label={plainName(selected.name)}>
           <CloseButton label="Close item" onClick={() => setItemOpen(false)} />
           <div className="item-dialog-body">
             <ItemIcon item={selected} selected onClick={() => setItemOpen(true)} />
             <div>
-              <strong>{selected.name}</strong>
-              <p>{KIND_SV[selected.kind] ?? selected.kind} · level {selected.level} · power {selected.power}</p>
-              <p>{selected.value} gold · {selected.rarity ? RARITY_SV[selected.rarity] : "common"}{selected.element ? ` · ${selected.element}` : ""}{selectedSlot ? ` · carried ${selectedSlot.qty}` : ""}{selected.id === hud.weaponId || selected.id === hud.armorId ? " · equipped" : ""}</p>
+              <strong><ItemName item={selected} /></strong>
+              <p className={`item-class rarity-${itemClass(selected)}`} data-rarity={itemClass(selected)}>{itemClassLabel(selected)} {selected.kind}</p>
+              {itemStatLines(selected).filter((line) => line !== selected.kind && line !== itemClassLabel(selected)).map((line) => (
+                <p key={line} data-item-stat={line}>{line}</p>
+              ))}
+              <p>
+                {selectedSlot ? `carried ${selectedSlot.qty}` : "not in bag"}
+                {selected.id === hud.weaponId || selected.id === hud.armorId ? " · equipped" : ""}
+              </p>
             </div>
           </div>
         </section>

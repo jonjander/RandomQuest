@@ -95,9 +95,9 @@ export function offerQuests(save: SaveBlob, world: WorldMap, monsters: MonsterAc
         id,
         npc: npc.name,
         kind: "fetch",
-        title: `Find ${item.name}`,
+        title: `Find ${plainName(item.name)}`,
         targetId: item.id,
-        targetName: item.name,
+        targetName: plainName(item.name),
         needed: 1,
         progress: 0,
         ...reward,
@@ -184,7 +184,8 @@ export function turnInQuests(save: SaveBlob): string[] {
       if (item?.kind === "armor" && item.power > (save.hero.armorId ? catalog.itemById.get(save.hero.armorId)?.power ?? 0 : 0)) {
         save.hero.armorId = item.id;
       }
-      const rarity = item?.rarity && item.rarity !== "common" ? `, a ${RARITY_SV[item.rarity]} piece` : "";
+      const rarityWord = item?.rarity && item.rarity !== "common" ? RARITY_SV[item.rarity] : "";
+      const rarity = rarityWord ? `, ${rarityWord === "epic" ? "an" : "a"} ${rarityWord} piece` : "";
       lines.push(`${quest.npc} gives ${save.hero.name} ${plainName(item?.name ?? "a gift")}${rarity}.`);
     }
     save.questsDone = (save.questsDone ?? 0) + 1;

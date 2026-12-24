@@ -98,6 +98,8 @@ export type Sim = {
 };
 
 export const BAG_CAPACITY = 12;
+export const GOLD_SLOT_ID = 0;
+export const ITEM_BAG_LIMIT = BAG_CAPACITY - 1;
 const TRAIL_LIMIT = 36;
 export const MONSTER_SIGHT = 7;
 const STEP_DIRS = [
@@ -773,11 +775,11 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   const dropQty = 1 + (h.kills % 3 === 0 ? 1 : 0);
   addItem(h, drop.id, dropQty);
   h.lootCount += dropQty;
-  const parts = [`${def.gold}x gold coins`, `${dropQty}x ${drop.name}`];
+  const parts = [`${def.gold}x gold coins`, `${dropQty}x ${plainName(drop.name)}`];
   if (extra.id !== drop.id && h.kills % 2 === 0) {
     addItem(h, extra.id, 1);
     h.lootCount += 1;
-    parts.push(`1x ${extra.name}`);
+    parts.push(`1x ${plainName(extra.name)}`);
   }
   h.gold += def.gold;
   cue(sim, "loot");
@@ -998,14 +1000,14 @@ function villageTurn(sim: Sim): void {
   h.gold += earned;
   const potion = catalog.items.find((item) => item.kind === "potion" && item.level <= h.level + 2) ?? catalog.itemById.get(3001)!;
   while (
-    (h.inventory.some((slot) => slot.itemId === potion.id) || h.inventory.length < BAG_CAPACITY - 1)
+    (h.inventory.some((slot) => slot.itemId === potion.id) || h.inventory.length < ITEM_BAG_LIMIT - 1)
     && h.gold >= potion.value
     && (h.inventory.find((slot) => slot.itemId === potion.id)?.qty ?? 0) < 3
   ) {
     h.gold -= potion.value;
     addItem(h, potion.id, 1);
   }
-  while (h.inventory.length > BAG_CAPACITY - 2) {
+  while (h.inventory.length > ITEM_BAG_LIMIT - 2) {
     const extra = h.inventory.find((slot) => slot.itemId !== h.weaponId && slot.itemId !== h.armorId && !questItemIds(sim.save).has(slot.itemId));
     if (!extra) break;
     const item = catalog.itemById.get(extra.itemId);
@@ -1093,7 +1095,7 @@ function explore(sim: Sim): void {
   cueQuest(sim, fetchNotes);
   if (visitHouse(sim)) return;
   const needsHeal = h.hp <= Math.max(4, Math.floor(h.maxHp * 0.45)) || (h.poisoned > 0 && h.hp < h.maxHp * 0.55);
-  const bagFull = h.inventory.length >= BAG_CAPACITY;
+  const bagFull = h.inventory.length >= ITEM_BAG_LIMIT;
   const needsTurnIn = readyToTurnIn(sim.save);
   if (needsHeal || bagFull || needsTurnIn) {
     sim.mode = "returning";

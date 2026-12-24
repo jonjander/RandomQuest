@@ -85,19 +85,19 @@ function makeItems(kind: ItemKind, count: number, startId: number, seed: number)
     else if (kind === "scroll") name = nameFrom(rng, SCROLL_PREFIX, SCROLL_CORE, SCROLL_SUFFIX);
     else if (kind === "material") name = nameFrom(rng, MAT_PREFIX, MAT_CORE, MAT_SUFFIX);
     else name = nameFrom(rng, TRINKET_PREFIX, TRINKET_CORE, TRINKET_SUFFIX);
-    const rarity = kind === "weapon" ? rarityFor(i + 1) : undefined;
+    const rarity = rarityFor(i + 1);
     const unique = kind === "weapon" && (rarity === "epic" || rarity === "legendary");
     if (unique) name = `${pick(rng, UNIQUE_FIRST)}${pick(rng, UNIQUE_SECOND)}`;
     const powerBase = kind === "weapon" || kind === "armor" || kind === "poison" || kind === "scroll"
       ? 2 + Math.floor(level * 1.4) + irange(rng, 0, 4)
       : 1 + Math.floor(level / 4);
-    const power = powerBase + rarityBonus(rarity);
+    const power = powerBase + (kind === "weapon" ? rarityBonus(rarity) : 0);
     out.push({
       id: startId + i,
-      name: `${name} #${startId + i}`,
+      name,
       kind,
       level,
-      value: 4 + level * 3 + irange(rng, 0, 12) + (kind === "weapon" ? 8 : 0) + rarityBonus(rarity) * 4,
+      value: 4 + level * 3 + irange(rng, 0, 12) + (kind === "weapon" ? 8 : 0) + (kind === "weapon" ? rarityBonus(rarity) * 4 : 0),
       power,
       element: kind === "weapon" || kind === "scroll" || kind === "poison" ? pick(rng, ELEMENTS) : undefined,
       rarity,
