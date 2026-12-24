@@ -51,15 +51,27 @@ function blit(ctx: CanvasRenderingContext2D, sx: number, sy: number, rows: strin
 }
 
 function drawGrass(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number, dark: string, mid: string, light: string): void {
-  rect(ctx, sx, sy, TILE, TILE, mid);
   for (let py = 0; py < TILE; py++) {
     for (let px_ = 0; px_ < TILE; px_++) {
-      const n = hash(seed, x * TILE + px_, y * TILE + py);
-      if (n % 11 === 0) px(ctx, sx + px_, sy + py, n % 2 ? light : dark);
-      if (n % 29 === 0) px(ctx, sx + px_, sy + py, mid);
+      const wx = x * TILE + px_;
+      const wy = y * TILE + py;
+      const n = hash(seed, wx, wy);
+      const wave = hash(seed ^ 0x9e3779b9, Math.floor(wx / 6), Math.floor(wy / 5));
+      const tone = (wave >>> 5) % 6;
+      let color = mid;
+      if (tone === 0) color = light;
+      else if (tone === 1) color = dark;
+      if ((n >>> 3) % 17 === 0) color = ((n >>> 2) & 1) ? light : dark;
+      px(ctx, sx + px_, sy + py, color);
     }
   }
   const n = hash(seed, x, y);
+  if (n % 4 === 0) {
+    px(ctx, sx + 3, sy + 11, dark);
+    px(ctx, sx + 4, sy + 9, light);
+    px(ctx, sx + 5, sy + 12, dark);
+    px(ctx, sx + 4, sy + 13, mid);
+  }
   if (n % 5 === 0) {
     px(ctx, sx + 4, sy + 6, "#f0d24a");
     px(ctx, sx + 5, sy + 6, "#f4e28a");
@@ -68,31 +80,44 @@ function drawGrass(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: 
   if (n % 7 === 0) {
     px(ctx, sx + 11, sy + 10, "#e07090");
     px(ctx, sx + 12, sy + 10, "#f0a0b4");
+    px(ctx, sx + 11, sy + 11, "#8a4060");
+  }
+  if (n % 9 === 0) {
+    px(ctx, sx + 9, sy + 4, "#f4f0d8");
+    px(ctx, sx + 10, sy + 4, "#efe6b0");
   }
 }
 
 function drawCobble(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
   const n = hash(seed, x, y);
-  rect(ctx, sx, sy, TILE, TILE, "#7a756c");
-  const stones = [
-    [1, 1, 5, 4], [7, 0, 4, 5], [12, 2, 4, 4],
-    [0, 6, 4, 4], [5, 6, 6, 4], [11, 7, 5, 4],
-    [2, 11, 5, 4], [8, 11, 4, 5], [13, 12, 3, 4],
-  ];
-  for (let i = 0; i < stones.length; i++) {
-    const [ox, oy, w, h] = stones[i]!;
-    const shade = (n + i * 3) % 4;
-    const color = shade === 0 ? "#d2cdc3" : shade === 1 ? "#bdb7ac" : shade === 2 ? "#a39d92" : "#c8c2b6";
-    rect(ctx, sx + ((ox + (n % 2)) % 13), sy + oy, w, h, color);
-    px(ctx, sx + ((ox + 1) % 15), sy + oy, "#efeae2");
+  for (let py = 0; py < TILE; py++) {
+    for (let px_ = 0; px_ < TILE; px_++) {
+      const wx = x * TILE + px_;
+      const wy = y * TILE + py;
+      const grain = hash(seed, wx, wy);
+      let color = grain % 6 === 0 ? "#9a7044" : grain % 5 === 0 ? "#6e4c2c" : "#846038";
+      if ((wy + (grain % 3)) % 7 === 0) color = "#5c3e24";
+      px(ctx, sx + px_, sy + py, color);
+    }
+  }
+  if (n % 3 === 0) {
+    rect(ctx, sx + 3, sy + 5, 4, 3, "#b7b1a6");
+    px(ctx, sx + 4, sy + 5, "#e4dfd4");
+  }
+  if (n % 4 === 0) {
+    rect(ctx, sx + 10, sy + 10, 3, 2, "#c8c2b6");
   }
 }
 
 function drawWater(ctx: CanvasRenderingContext2D, sx: number, sy: number, tick: number, x: number, y: number): void {
-  rect(ctx, sx, sy, TILE, TILE, "#2c6a88");
+  for (let py = 0; py < TILE; py++) {
+    const deep = py > 10 ? "#1d5270" : py > 5 ? "#2a6a8c" : "#3480a0";
+    rect(ctx, sx, sy + py, TILE, 1, deep);
+  }
   for (let i = 0; i < 4; i++) {
-    const wave = (tick + x * 2 + y + i * 4) % 12;
-    rect(ctx, sx + wave, sy + 3 + i * 3, 4, 1, i % 2 ? "#7eb6cc" : "#24586e");
+    const wave = (tick + x * 2 + y + i * 4) % 14;
+    rect(ctx, sx + wave, sy + 3 + i * 3, 5, 1, i % 2 ? "#9fd0de" : "#1c4e68");
+    px(ctx, sx + ((wave + 6) % 16), sy + 4 + i * 3, "#d7f2f6");
   }
 }
 
@@ -266,27 +291,39 @@ function drawWell(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
 }
 
 function drawRoof(ctx: CanvasRenderingContext2D, house: House, camX: number, camY: number): void {
-  const x0 = house.x * TILE - camX - 3;
-  const y0 = house.y * TILE - camY - 8;
-  const w = house.w * TILE + 6;
-  const h = (house.h - 1) * TILE + 6;
-  const plank = house.style % 2 === 0 ? "#d2a04a" : "#c08a3a";
-  const dark = "#7a5420";
-  const edge = "#4a3014";
-  rect(ctx, x0 + 2, y0 + h - 1, w, 3, "rgba(20,12,8,0.35)");
+  const x0 = house.x * TILE - camX - 4;
+  const y0 = house.y * TILE - camY - 10;
+  const w = house.w * TILE + 8;
+  const h = (house.h - 1) * TILE + 8;
+  const thatch = house.style % 2 === 0;
+  const base = thatch ? "#c9a24a" : house.style === 1 ? "#b85a3a" : "#8a6238";
+  const dark = thatch ? "#8a6828" : house.style === 1 ? "#7a3424" : "#5a3c22";
+  const light = thatch ? "#e6cc78" : house.style === 1 ? "#d47852" : "#b88850";
+  const edge = thatch ? "#6a4e1c" : "#3e2418";
+  rect(ctx, x0 + 3, y0 + h - 1, w, 4, "rgba(20,12,8,0.38)");
   for (let py = 0; py < h; py++) {
-    const inset = py < 6 ? 6 - py : 0;
+    const inset = py < 8 ? 8 - py : 0;
     for (let px_ = inset; px_ < w - inset; px_++) {
       const border = px_ === inset || px_ === w - inset - 1 || py === 0 || py === h - 1;
-      const grain = px_ % 3 === 0;
-      const color = border ? edge : grain ? dark : py % 5 === 0 ? "#e0b45a" : plank;
+      const row = thatch ? py % 3 === 0 : py % 4 === 0;
+      const grain = thatch ? (px_ + py) % 4 === 0 : px_ % 5 === 0;
+      let color = base;
+      if (border) color = edge;
+      else if (row) color = dark;
+      else if (grain) color = light;
       px(ctx, x0 + px_, y0 + py, color);
     }
   }
-  rect(ctx, x0 + w / 2 - 1, y0 + 1, 2, h - 2, "#6a4018");
-  rect(ctx, x0 + w - 12, y0 + 2, 5, 9, "#6d675c");
-  rect(ctx, x0 + w - 13, y0 + 1, 7, 2, "#3e3830");
-  px(ctx, x0 + w - 10, y0 + 4, "#8d8678");
+  if (thatch) {
+    for (let px_ = 2; px_ < w - 2; px_ += 2) {
+      const hang = 1 + ((px_ + house.id) % 3);
+      rect(ctx, x0 + px_, y0 + h - 1, 1, hang, px_ % 4 === 0 ? light : dark);
+    }
+  }
+  rect(ctx, x0 + Math.floor(w / 2) - 1, y0 + 1, 2, h - 2, edge);
+  rect(ctx, x0 + w - 13, y0 + 2, 5, 10, "#6d675c");
+  rect(ctx, x0 + w - 14, y0 + 1, 7, 2, "#3e3830");
+  px(ctx, x0 + w - 11, y0 + 5, "#c4b8a4");
 }
 
 function drawInterior(ctx: CanvasRenderingContext2D, house: House, camX: number, camY: number): void {
@@ -445,8 +482,10 @@ function canopyBlob(
       const n = hash(seed, cx + x, cy + y);
       let color = mid;
       if (edge > 0.72) color = dark;
+      else if (ny > 0.35) color = dark;
       else if (ny < -0.25 && nx < 0.15 && n % 3 !== 0) color = light;
-      else if (n % 7 === 0) color = dark;
+      else if (n % 6 === 0) color = dark;
+      else if (n % 8 === 0) color = light;
       plotClipped(ctx, explored, camX, camY, cx + x, cy + y, color);
     }
   }
@@ -505,15 +544,75 @@ function drawTreeTrunk(
   camX: number,
   camY: number,
 ): void {
-  const bark = kind === 2 ? "#e7e0d2" : "#6a4528";
-  const shade = kind === 2 ? "#b7aa98" : "#3e2818";
-  fillClipped(ctx, explored, camX, camY, sx + 2, sy + 12, 12, 3, "rgba(16, 28, 12, 0.35)");
-  fillClipped(ctx, explored, camX, camY, sx + 6, sy + 2, 4, 12, bark);
-  fillClipped(ctx, explored, camX, camY, sx + 6, sy + 2, 1, 12, shade);
+  const bark = kind === 2 ? "#efe6d6" : "#7a5230";
+  const shade = kind === 2 ? "#c4b49e" : "#3e2818";
+  const light = kind === 2 ? "#fffaf0" : "#a87440";
+  fillClipped(ctx, explored, camX, camY, sx - 1, sy + 12, 18, 4, "rgba(16, 28, 12, 0.32)");
+  fillClipped(ctx, explored, camX, camY, sx + 5, sy - 2, 6, 16, bark);
+  fillClipped(ctx, explored, camX, camY, sx + 5, sy - 2, 2, 16, shade);
+  fillClipped(ctx, explored, camX, camY, sx + 9, sy, 1, 12, light);
+  fillClipped(ctx, explored, camX, camY, sx + 2, sy + 12, 4, 2, shade);
+  fillClipped(ctx, explored, camX, camY, sx + 10, sy + 12, 4, 2, shade);
   if (kind === 2) {
-    plotClipped(ctx, explored, camX, camY, sx + 8, sy + 5, "#3a342c");
-    plotClipped(ctx, explored, camX, camY, sx + 7, sy + 9, "#3a342c");
+    plotClipped(ctx, explored, camX, camY, sx + 8, sy + 3, "#3a342c");
+    plotClipped(ctx, explored, camX, camY, sx + 7, sy + 8, "#3a342c");
+  } else {
+    plotClipped(ctx, explored, camX, camY, sx + 7, sy + 4, shade);
+    plotClipped(ctx, explored, camX, camY, sx + 8, sy + 9, shade);
   }
+}
+
+function drawProp(
+  ctx: CanvasRenderingContext2D,
+  world: WorldMap,
+  explored: Uint8Array,
+  x: number,
+  y: number,
+  sx: number,
+  sy: number,
+): void {
+  const tile = tileAt(world, x, y);
+  if (tile === 5 || tile === 6 || tile === 7 || tile === 8 || tile === 9) return;
+  const n = hash(world.seed, x, y);
+  if (n % 11 === 0) {
+    rect(ctx, sx + 3, sy + 10, 5, 3, "#6d675c");
+    rect(ctx, sx + 4, sy + 9, 3, 2, "#8d8678");
+    px(ctx, sx + 5, sy + 10, "#c4b8a4");
+  } else if (n % 13 === 0) {
+    rect(ctx, sx + 9, sy + 8, 4, 5, "#6a4528");
+    rect(ctx, sx + 9, sy + 8, 4, 1, "#c4a060");
+    px(ctx, sx + 11, sy + 10, "#3e2818");
+  } else if (n % 17 === 0 && tile !== 1) {
+    rect(ctx, sx + 6, sy + 7, 5, 4, "#3d7a38");
+    rect(ctx, sx + 7, sy + 6, 3, 2, "#6aaa52");
+    rect(ctx, sx + 8, sy + 11, 1, 3, "#5a3a22");
+  }
+  const shore = tileAt(world, x + 1, y) === 5 || tileAt(world, x - 1, y) === 5 || tileAt(world, x, y + 1) === 5 || tileAt(world, x, y - 1) === 5;
+  if (shore && isExplored(explored, x, y)) {
+    px(ctx, sx + 2, sy + 12, "#d8c48a");
+    rect(ctx, sx + 12, sy + 8, 1, 6, "#3d6a38");
+    px(ctx, sx + 12, sy + 7, "#8fbf4a");
+  }
+}
+
+function drawDock(
+  ctx: CanvasRenderingContext2D,
+  world: WorldMap,
+  explored: Uint8Array,
+  x: number,
+  y: number,
+  sx: number,
+  sy: number,
+): void {
+  if (tileAt(world, x, y) !== 5 || !isExplored(explored, x, y)) return;
+  const land = tileAt(world, x, y - 1) !== 5 && isExplored(explored, x, y - 1);
+  if (!land || hash(world.seed, x, y) % 9 !== 0) return;
+  rect(ctx, sx + 2, sy + 1, 12, 10, "#8a5a32");
+  rect(ctx, sx + 2, sy + 1, 12, 1, "#c4a060");
+  rect(ctx, sx + 2, sy + 5, 12, 1, "#5a3a22");
+  rect(ctx, sx + 2, sy + 9, 12, 1, "#5a3a22");
+  rect(ctx, sx + 3, sy + 10, 2, 4, "#5a3a22");
+  rect(ctx, sx + 11, sy + 10, 2, 4, "#5a3a22");
 }
 
 const HERO = [
@@ -570,8 +669,8 @@ function drawMonster(ctx: CanvasRenderingContext2D, x: number, y: number, elite:
 }
 
 function groundTone(tile: number): string {
-  if (tile === 5) return "#2c6a88";
-  if (tile === 6) return "#b7b1a6";
+  if (tile === 5) return "#2a6a8c";
+  if (tile === 6) return "#846038";
   if (tile === 3) return "#d2b56a";
   if (tile === 4) return "#e7e4dc";
   if (tile === 2) return "#4a5c38";
@@ -691,6 +790,8 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
       }
       drawGround(ctx, sim.world, tileAt(sim.world, x, y), sx, sy, x, y, sim.tick);
       blendGroundEdges(ctx, sim.world, sim.explored, x, y, sx, sy);
+      drawDock(ctx, sim.world, sim.explored, x, y, sx, sy);
+      drawProp(ctx, sim.world, sim.explored, x, y, sx, sy);
     }
   }
 
