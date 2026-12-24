@@ -25,242 +25,424 @@ const BIOME_MINI: Record<string, string> = {
   coast: "#3d7390",
 };
 const FOG = "#0b0908";
-const INK = "#1a120c";
 
 function rect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string): void {
   ctx.fillStyle = color;
   ctx.fillRect(Math.round(x), Math.round(y), w, h);
 }
 
+function px(ctx: CanvasRenderingContext2D, x: number, y: number, color: string): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
+}
+
 function hash(seed: number, x: number, y: number): number {
   return Math.abs((x * 374761 + y * 668265 + seed * 127) | 0);
 }
 
-function drawGrass(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number, tone: string): void {
-  rect(ctx, sx, sy, TILE, TILE, tone);
+function blit(ctx: CanvasRenderingContext2D, sx: number, sy: number, rows: string[], palette: Record<string, string>): void {
+  for (let y = 0; y < rows.length; y++) {
+    const row = rows[y]!;
+    for (let x = 0; x < row.length; x++) {
+      const color = palette[row[x]!];
+      if (color) px(ctx, sx + x, sy + y, color);
+    }
+  }
+}
+
+function drawGrass(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number, dark: string, mid: string, light: string): void {
+  rect(ctx, sx, sy, TILE, TILE, mid);
   const n = hash(seed, x, y);
-  rect(ctx, sx + (n % 11), sy + ((n >> 3) % 11), 1, 2, "#8fbf55");
-  rect(ctx, sx + ((n >> 2) % 12), sy + ((n >> 5) % 12), 2, 1, "#4e7a32");
-  if (n % 7 === 0) rect(ctx, sx + 6, sy + 5, 2, 2, n % 2 ? "#e7d36a" : "#d9788a");
+  for (let i = 0; i < 10; i++) {
+    const ox = (n + i * 7) % 15;
+    const oy = (n + i * 11) % 15;
+    px(ctx, sx + ox, sy + oy, i % 2 ? light : dark);
+    if (i % 3 === 0) px(ctx, sx + ox, sy + ((oy + 1) % 16), dark);
+  }
+  if (n % 5 === 0) {
+    px(ctx, sx + 4, sy + 6, "#f0d24a");
+    px(ctx, sx + 5, sy + 6, "#f4e28a");
+    px(ctx, sx + 4, sy + 7, "#3d7a32");
+  }
+  if (n % 7 === 0) {
+    px(ctx, sx + 11, sy + 10, "#e07090");
+    px(ctx, sx + 12, sy + 10, "#f0a0b4");
+  }
 }
 
 function drawCobble(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
-  rect(ctx, sx, sy, TILE, TILE, "#8d8a82");
   const n = hash(seed, x, y);
-  for (let i = 0; i < 5; i++) {
-    const ox = (n + i * 17) % 12;
-    const oy = (n + i * 29) % 12;
-    rect(ctx, sx + ox, sy + oy, 3, 2, i % 2 ? "#a7a39a" : "#757168");
-    rect(ctx, sx + ox, sy + oy, 3, 1, "#c2beb4");
+  rect(ctx, sx, sy, TILE, TILE, "#7a756c");
+  const stones = [
+    [1, 1, 5, 4], [7, 0, 4, 5], [12, 2, 4, 4],
+    [0, 6, 4, 4], [5, 6, 6, 4], [11, 7, 5, 4],
+    [2, 11, 5, 4], [8, 11, 4, 5], [13, 12, 3, 4],
+  ];
+  for (let i = 0; i < stones.length; i++) {
+    const [ox, oy, w, h] = stones[i]!;
+    const shade = (n + i * 3) % 4;
+    const color = shade === 0 ? "#d2cdc3" : shade === 1 ? "#bdb7ac" : shade === 2 ? "#a39d92" : "#c8c2b6";
+    rect(ctx, sx + ((ox + (n % 2)) % 13), sy + oy, w, h, color);
+    px(ctx, sx + ((ox + 1) % 15), sy + oy, "#efeae2");
   }
 }
 
 function drawWater(ctx: CanvasRenderingContext2D, sx: number, sy: number, tick: number, x: number, y: number): void {
-  rect(ctx, sx, sy, TILE, TILE, "#2f6d8c");
-  const wave = (tick + x * 3 + y * 5) % 8;
-  rect(ctx, sx + wave, sy + 4, 5, 1, "#7eb7cf");
-  rect(ctx, sx + ((wave + 4) % 10), sy + 10, 4, 1, "#24586f");
+  rect(ctx, sx, sy, TILE, TILE, "#2c6a88");
+  for (let i = 0; i < 4; i++) {
+    const wave = (tick + x * 2 + y + i * 4) % 12;
+    rect(ctx, sx + wave, sy + 3 + i * 3, 4, 1, i % 2 ? "#7eb6cc" : "#24586e");
+  }
 }
 
 function drawSand(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
   rect(ctx, sx, sy, TILE, TILE, "#d2b56a");
   const n = hash(seed, x, y);
-  rect(ctx, sx + (n % 10), sy + ((n >> 2) % 10), 2, 1, "#e6d08a");
-  rect(ctx, sx + ((n >> 4) % 11), sy + 9, 1, 1, "#b8924a");
+  for (let i = 0; i < 8; i++) px(ctx, sx + ((n + i * 5) % 16), sy + ((n + i * 9) % 16), i % 2 ? "#e6d08a" : "#b8924a");
 }
 
 function drawSnow(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
-  rect(ctx, sx, sy, TILE, TILE, "#e4e1d8");
+  rect(ctx, sx, sy, TILE, TILE, "#e7e4dc");
   const n = hash(seed, x, y);
-  rect(ctx, sx + (n % 12), sy + ((n >> 3) % 12), 2, 1, "#ffffff");
-  rect(ctx, sx + 3, sy + 11, 4, 1, "#c9c4b8");
+  for (let i = 0; i < 6; i++) px(ctx, sx + ((n + i * 6) % 16), sy + ((n + i * 4) % 16), "#ffffff");
+  rect(ctx, sx, sy + 14, TILE, 2, "#cfcabe");
 }
 
 function drawSwamp(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
-  rect(ctx, sx, sy, TILE, TILE, "#4a5c38");
-  rect(ctx, sx + 2, sy + 8, 6, 3, "#3a5348");
-  if (hash(seed, x, y) % 3 === 0) {
-    rect(ctx, sx + 5, sy + 4, 1, 7, "#2a3824");
-    rect(ctx, sx + 9, sy + 6, 1, 6, "#31442c");
+  drawGrass(ctx, sx, sy, seed, x, y, "#2f4030", "#4a5c38", "#5d7348");
+  rect(ctx, sx + 2, sy + 9, 7, 4, "#345048");
+  px(ctx, sx + 4, sy + 10, "#6a8a78");
+  if (hash(seed, x, y) % 2 === 0) {
+    rect(ctx, sx + 6, sy + 3, 1, 8, "#2a3824");
+    rect(ctx, sx + 10, sy + 5, 1, 7, "#31442c");
   }
 }
 
 function drawFloor(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  rect(ctx, sx, sy, TILE, TILE, "#8a5a32");
-  rect(ctx, sx, sy + 4, TILE, 1, "#6e4524");
-  rect(ctx, sx, sy + 9, TILE, 1, "#6e4524");
-  rect(ctx, sx, sy + 14, TILE, 1, "#6e4524");
-  rect(ctx, sx + 7, sy, 1, TILE, "#7a4e2a");
+  for (let py = 0; py < TILE; py++) {
+    const plank = py % 4 === 0 ? "#6a4324" : py % 4 === 1 ? "#a06a38" : "#8c5830";
+    rect(ctx, sx, sy + py, TILE, 1, plank);
+  }
+  rect(ctx, sx + 8, sy, 1, TILE, "#5a381c");
+  px(ctx, sx + 3, sy + 2, "#c4894a");
+  px(ctx, sx + 12, sy + 6, "#c4894a");
 }
 
 function drawWall(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
-  rect(ctx, sx, sy, TILE, TILE, "#6d675c");
   const n = hash(seed, x, y);
-  for (let row = 0; row < 4; row++) {
-    const shift = row % 2 ? 4 : 0;
-    for (let col = -1; col < 3; col++) {
-      const px = sx + shift + col * 8;
-      const py = sy + row * 4;
-      rect(ctx, px, py, 7, 3, (n + row + col) % 2 ? "#8a8376" : "#7a7368");
-      rect(ctx, px, py, 7, 1, "#a39b8c");
+  for (let py = 0; py < TILE; py++) {
+    for (let px_ = 0; px_ < TILE; px_++) {
+      const row = Math.floor(py / 4);
+      const shift = row % 2 ? 3 : 0;
+      const local = (px_ + shift) % 6;
+      let color = "#8d8678";
+      if (py % 4 === 0 || local === 0) color = "#5c564c";
+      else if ((px_ + py + n) % 7 === 0) color = "#a39b8c";
+      else if ((px_ * 3 + py + n) % 5 === 0) color = "#746e62";
+      px(ctx, sx + px_, sy + py, color);
     }
   }
 }
 
-function drawDoor(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  drawWall(ctx, sx, sy, 1, 0, 0);
-  rect(ctx, sx + 3, sy + 2, 10, 14, INK);
-  rect(ctx, sx + 4, sy + 3, 8, 13, "#6a3e22");
-  rect(ctx, sx + 5, sy + 4, 6, 5, "#7a4a28");
-  rect(ctx, sx + 10, sy + 9, 1, 2, "#e0c070");
+const DOOR = [
+  "................",
+  "...##########...",
+  "..##dddddddd##..",
+  "..##dDddddDd##..",
+  "..##dddddddd##..",
+  "..##dd####dd##..",
+  "..##dddddddd##..",
+  "..##ddddkddd##..",
+  "..##dddddddd##..",
+  "..##dDddddDd##..",
+  "..##dddddddd##..",
+  "..##dddddddd##..",
+  "..##dddddddd##..",
+  "..############..",
+  "................",
+  "................",
+];
+
+const WINDOW = [
+  "................",
+  "..############..",
+  "..#wwww#wwwww#..",
+  "..#wWWw#wWWww#..",
+  "..#wwww#wwwww#..",
+  "..############..",
+  "..#wwww#wwwww#..",
+  "..#wwWw#wwWWw#..",
+  "..############..",
+  "..bbbbbbbbbbbb..",
+  "..bffb.bb.bffb..",
+  "...ff......ff...",
+  "................",
+  "................",
+  "................",
+  "................",
+];
+
+const BARREL = [
+  "................",
+  "....######......",
+  "...#oooooo#.....",
+  "..#oOOooOOo#....",
+  "..#oooooooo#....",
+  "..#hhhhhhhh#....",
+  "..#oOOooOOo#....",
+  "..#oooooooo#....",
+  "..#hhhhhhhh#....",
+  "..#oOOooOOo#....",
+  "...#oooooo#.....",
+  "....######......",
+  "................",
+  "................",
+  "................",
+  "................",
+];
+
+const FENCE_H = [
+  "................",
+  "..p..........p..",
+  "..p..........p..",
+  ".ppp........ppp.",
+  "rrrrrrrrrrrrrrrr",
+  "..p..........p..",
+  "..p..........p..",
+  "rrrrrrrrrrrrrrrr",
+  "..p..........p..",
+  "..P..........P..",
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+];
+
+const PAL = {
+  "#": "#2a1c12",
+  d: "#7a4a28",
+  D: "#9a6234",
+  k: "#e0c070",
+  w: "#6aa0c4",
+  W: "#d7eef8",
+  b: "#5a3a22",
+  f: "#d06088",
+  o: "#8a5a30",
+  O: "#b07a42",
+  h: "#d8c48a",
+  p: "#8a5a32",
+  P: "#5a3a22",
+  r: "#6a4528",
+};
+
+function drawDoor(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
+  drawWall(ctx, sx, sy, seed, x, y);
+  blit(ctx, sx, sy, DOOR, PAL);
 }
 
 function drawWindow(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  rect(ctx, sx + 3, sy + 4, 10, 8, INK);
-  rect(ctx, sx + 4, sy + 5, 8, 6, "#7eb4d4");
-  rect(ctx, sx + 7, sy + 5, 1, 6, "#d8c8a0");
-  rect(ctx, sx + 4, sy + 7, 8, 1, "#d8c8a0");
-  rect(ctx, sx + 3, sy + 12, 10, 2, "#5a3a22");
-  rect(ctx, sx + 4, sy + 12, 2, 2, "#c45a78");
-  rect(ctx, sx + 10, sy + 12, 2, 2, "#c45a78");
+  blit(ctx, sx, sy, WINDOW, PAL);
+}
+
+function drawBarrel(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
+  blit(ctx, sx, sy, BARREL, PAL);
+}
+
+function drawFence(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
+  blit(ctx, sx, sy, FENCE_H, PAL);
+}
+
+function drawWell(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
+  rect(ctx, sx + 3, sy + 7, 10, 7, "#6d675c");
+  rect(ctx, sx + 4, sy + 8, 8, 5, "#2a4a62");
+  px(ctx, sx + 6, sy + 9, "#7eb6cc");
+  rect(ctx, sx + 3, sy + 2, 2, 6, "#6a4528");
+  rect(ctx, sx + 11, sy + 2, 2, 6, "#6a4528");
+  rect(ctx, sx + 2, sy + 1, 12, 2, "#8a5a32");
+  rect(ctx, sx + 2, sy + 13, 12, 1, "#4a453c");
 }
 
 function drawRoof(ctx: CanvasRenderingContext2D, house: House, camX: number, camY: number): void {
-  const sx = house.x * TILE - camX - 4;
-  const sy = house.y * TILE - camY - 10;
-  const w = house.w * TILE + 8;
-  const h = Math.max(TILE * 2, house.h * TILE - 8);
-  const plank = house.style % 2 === 0 ? "#c4923a" : "#b07a32";
-  const dark = house.style % 2 === 0 ? "#8a6424" : "#7a5420";
-  rect(ctx, sx + 2, sy + h - 4, w, 6, "rgba(20,12,8,0.28)");
-  rect(ctx, sx, sy + 8, w, h - 8, dark);
-  for (let row = 0; row < h - 10; row += 3) {
-    rect(ctx, sx + 1, sy + 9 + row, w - 2, 2, row % 6 === 0 ? plank : "#d0a24a");
-    rect(ctx, sx + 1, sy + 10 + row, w - 2, 1, dark);
+  const x0 = house.x * TILE - camX - 3;
+  const y0 = house.y * TILE - camY - 8;
+  const w = house.w * TILE + 6;
+  const h = (house.h - 1) * TILE + 6;
+  const plank = house.style % 2 === 0 ? "#d2a04a" : "#c08a3a";
+  const dark = "#7a5420";
+  const edge = "#4a3014";
+  rect(ctx, x0 + 2, y0 + h - 1, w, 3, "rgba(20,12,8,0.35)");
+  for (let py = 0; py < h; py++) {
+    const inset = py < 6 ? 6 - py : 0;
+    for (let px_ = inset; px_ < w - inset; px_++) {
+      const border = px_ === inset || px_ === w - inset - 1 || py === 0 || py === h - 1;
+      const grain = px_ % 3 === 0;
+      const color = border ? edge : grain ? dark : py % 5 === 0 ? "#e0b45a" : plank;
+      px(ctx, x0 + px_, y0 + py, color);
+    }
   }
-  rect(ctx, sx + 4, sy, w - 8, 10, plank);
-  rect(ctx, sx + w / 2 - 2, sy - 2, 4, h - 2, "#6a4018");
-  rect(ctx, sx + w - 14, sy + 2, 6, 12, "#5c564c");
-  rect(ctx, sx + w - 15, sy, 8, 3, "#3e3830");
-  rect(ctx, sx, sy + 8, w, 2, "#5a3814");
+  rect(ctx, x0 + w / 2 - 1, y0 + 1, 2, h - 2, "#6a4018");
+  rect(ctx, x0 + w - 12, y0 + 2, 5, 9, "#6d675c");
+  rect(ctx, x0 + w - 13, y0 + 1, 7, 2, "#3e3830");
+  px(ctx, x0 + w - 10, y0 + 4, "#8d8678");
 }
 
 function drawInterior(ctx: CanvasRenderingContext2D, house: House, camX: number, camY: number): void {
   const ix = (house.x + 1) * TILE - camX;
   const iy = (house.y + 1) * TILE - camY;
-  rect(ctx, ix + 4, iy + 6, 18, 10, "#6a3040");
-  rect(ctx, ix + 6, iy + 8, 14, 6, "#8a4050");
-  rect(ctx, ix + 22, iy + 4, 10, 8, "#5a3a22");
-  rect(ctx, ix + 24, iy + 2, 6, 3, "#d8c8a0");
-  rect(ctx, ix + 2, iy + 18, 8, 6, "#7a4a28");
-  rect(ctx, ix + 3, iy + 16, 6, 3, "#c4a46a");
+  rect(ctx, ix + 3, iy + 4, 16, 9, "#6a3040");
+  rect(ctx, ix + 5, iy + 6, 12, 5, "#8a4050");
+  rect(ctx, ix + 20, iy + 3, 9, 7, "#5a3a22");
+  rect(ctx, ix + 22, iy + 1, 5, 3, "#efe2b0");
+  rect(ctx, ix + 2, iy + 16, 8, 6, "#7a4a28");
+  rect(ctx, ix + 3, iy + 14, 6, 3, "#c4a46a");
   if (house.style % 2 === 0) {
-    rect(ctx, ix + 28, iy + 16, 8, 10, "#4a3420");
-    rect(ctx, ix + 29, iy + 14, 6, 3, "#efe6c8");
+    rect(ctx, ix + 24, iy + 14, 8, 9, "#4a3420");
+    rect(ctx, ix + 25, iy + 12, 6, 3, "#efe6c8");
+    px(ctx, ix + 27, iy + 16, "#d8c48a");
   } else {
-    rect(ctx, ix + 26, iy + 14, 10, 12, "#3a3028");
-    rect(ctx, ix + 28, iy + 16, 6, 4, "#d07030");
+    rect(ctx, ix + 22, iy + 13, 10, 11, "#3a3028");
+    rect(ctx, ix + 24, iy + 16, 6, 4, "#e07030");
+    px(ctx, ix + 26, iy + 17, "#f0c060");
   }
 }
 
-function drawOak(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  rect(ctx, sx + 6, sy + 6, 5, 12, "#6a4528");
-  rect(ctx, sx - 2, sy - 8, 20, 16, "#1f4a22");
-  rect(ctx, sx, sy - 6, 16, 13, "#2f7a34");
-  rect(ctx, sx + 3, sy - 10, 11, 7, "#49a048");
-  rect(ctx, sx + 2, sy, 6, 5, "#5cb85a");
-  rect(ctx, sx + 9, sy - 1, 6, 5, "#246428");
-}
+const OAK = [
+  "................",
+  ".....ggGGgg.....",
+  "...ggGggggGGg...",
+  "..gGgghhggggGg..",
+  ".gGgghgggggggGg.",
+  ".ggggggGGgggggg.",
+  "..gGggggggggGg..",
+  "...ggGggggGgg...",
+  ".....ggTTgg.....",
+  "......tTTt......",
+  "......tTTt......",
+  "......tTTt......",
+  ".....ttTTtt.....",
+  "................",
+];
 
-function drawPine(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  rect(ctx, sx + 7, sy + 10, 3, 8, "#5a3a22");
-  rect(ctx, sx + 1, sy + 4, 14, 8, "#163828");
-  rect(ctx, sx + 3, sy - 2, 10, 8, "#1f5a3c");
-  rect(ctx, sx + 5, sy - 8, 6, 8, "#2d7a52");
-  rect(ctx, sx + 7, sy - 12, 3, 5, "#3d9464");
-}
+const PINE = [
+  ".......G........",
+  "......gGg.......",
+  ".....ggGgg......",
+  "....gGgggGg.....",
+  ".....ggGgg......",
+  "....gGgggGg.....",
+  "...ggGggggGgg...",
+  "....gGgggGg.....",
+  "...gGgggggGg....",
+  "..ggGggggggGgg..",
+  "......tTt.......",
+  "......tTt.......",
+  ".....ttTtt......",
+  "................",
+];
 
-function drawBirch(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  rect(ctx, sx + 7, sy - 2, 3, 18, "#f4efe2");
-  rect(ctx, sx + 7, sy + 3, 3, 1, "#2a2420");
-  rect(ctx, sx + 7, sy + 8, 3, 1, "#2a2420");
-  rect(ctx, sx + 7, sy + 13, 3, 1, "#2a2420");
-  rect(ctx, sx + 2, sy - 10, 12, 10, "#8fbf4a");
-  rect(ctx, sx + 4, sy - 13, 8, 5, "#b6dc68");
-  rect(ctx, sx + 3, sy - 4, 4, 3, "#6f9a34");
-}
+const BIRCH = [
+  "................",
+  ".....yyyyyy.....",
+  "...yyYYyyyyYy...",
+  "..yYyyyyyyyyYy..",
+  "...yyyyYYyyyy...",
+  ".....yyTyy......",
+  "......T.T.......",
+  "......TTT.......",
+  "......T.T.......",
+  "......TTT.......",
+  "......T.T.......",
+  ".....TT.TT......",
+  "................",
+  "................",
+];
 
-function drawWillow(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  rect(ctx, sx + 7, sy + 2, 3, 14, "#4a3420");
-  rect(ctx, sx + 1, sy - 6, 14, 8, "#3d7a48");
-  rect(ctx, sx + 3, sy - 9, 10, 4, "#5a9a58");
-  rect(ctx, sx + 1, sy + 1, 2, 12, "#2f6a3c");
-  rect(ctx, sx + 5, sy + 2, 2, 13, "#347848");
-  rect(ctx, sx + 10, sy + 1, 2, 12, "#2a6238");
-  rect(ctx, sx + 13, sy + 2, 2, 10, "#245830");
-}
+const WILLOW = [
+  "................",
+  "....gggggggg....",
+  "...gGggggggGg...",
+  "..gGgghhhhggGg..",
+  ".g.gGggggggGg.g.",
+  ".g..gGggggGg..g.",
+  ".G...ggTTgg...G.",
+  ".g....tTTt....g.",
+  ".G....tTTt....G.",
+  ".g....tTTt....g.",
+  "......tTTt......",
+  ".....ttTTtt.....",
+  "................",
+  "................",
+];
+
+const TREE_PAL = {
+  g: "#2f8a38",
+  G: "#1d5a28",
+  h: "#6dcc62",
+  t: "#6a4528",
+  T: "#3e2818",
+  y: "#8fbf4a",
+  Y: "#d4ee78",
+};
 
 function drawTree(ctx: CanvasRenderingContext2D, kind: number, sx: number, sy: number): void {
-  if (kind === 1) drawPine(ctx, sx, sy);
-  else if (kind === 2) drawBirch(ctx, sx, sy);
-  else if (kind === 3) drawWillow(ctx, sx, sy);
-  else drawOak(ctx, sx, sy);
+  const sprite = kind === 1 ? PINE : kind === 2 ? BIRCH : kind === 3 ? WILLOW : OAK;
+  const palette = kind === 2 ? { ...TREE_PAL, T: "#f4efe4", t: "#c8bba8" } : TREE_PAL;
+  blit(ctx, sx, sy - 2, sprite, palette);
 }
 
-function drawBarrel(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  rect(ctx, sx + 4, sy + 5, 8, 10, INK);
-  rect(ctx, sx + 5, sy + 6, 6, 8, "#8a5a30");
-  rect(ctx, sx + 5, sy + 8, 6, 1, "#d0b070");
-  rect(ctx, sx + 5, sy + 12, 6, 1, "#d0b070");
-  rect(ctx, sx + 6, sy + 6, 1, 8, "#6a4020");
-}
+const HERO = [
+  "................",
+  ".....hhhhhh.....",
+  "....hhHHHHhh....",
+  "....hssssssh....",
+  "....hseseesh....",
+  "....hssssssh....",
+  ".....sSSSSs.....",
+  "....rrBBBBrr....",
+  "...r.BBBBB.r....",
+  ".....BBBBBB.....",
+  ".....BBccBB.w...",
+  ".....BB..BB.W...",
+  ".....bb..bb.w...",
+  ".....bb..bb.....",
+  "....bbb..bbb....",
+  "................",
+];
 
-function drawFence(ctx: CanvasRenderingContext2D, sx: number, sy: number, vertical: boolean): void {
-  if (vertical) {
-    rect(ctx, sx + 7, sy, 2, TILE, "#6a4528");
-    rect(ctx, sx + 4, sy + 3, 8, 2, "#8a5a32");
-    rect(ctx, sx + 4, sy + 10, 8, 2, "#8a5a32");
-  } else {
-    rect(ctx, sx, sy + 7, TILE, 2, "#6a4528");
-    rect(ctx, sx + 2, sy + 4, 2, 8, "#8a5a32");
-    rect(ctx, sx + 12, sy + 4, 2, 8, "#8a5a32");
-  }
-}
-
-function drawWell(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  rect(ctx, sx + 2, sy + 6, 12, 8, "#6d675c");
-  rect(ctx, sx + 4, sy + 8, 8, 5, "#2a4a62");
-  rect(ctx, sx + 3, sy + 2, 2, 6, "#6a4528");
-  rect(ctx, sx + 11, sy + 2, 2, 6, "#6a4528");
-  rect(ctx, sx + 3, sy + 1, 10, 2, "#8a5a32");
-}
+const HERO_PAL = {
+  h: "#3a2418",
+  H: "#5a3824",
+  s: "#f0d2b0",
+  S: "#d8b090",
+  e: "#1a120c",
+  r: "#c45040",
+  B: "#3d5a9a",
+  c: "#2a406e",
+  b: "#2a2218",
+  w: "#d0d4dc",
+  W: "#f0e2b0",
+};
 
 function drawHero(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-  rect(ctx, x + 4, y + 14, 3, 3, INK);
-  rect(ctx, x + 9, y + 14, 3, 3, INK);
-  rect(ctx, x + 3, y + 5, 10, 10, "#3d5a8a");
-  rect(ctx, x + 2, y + 6, 3, 8, "#c45040");
-  rect(ctx, x + 4, y - 3, 8, 8, "#f0d2b0");
-  rect(ctx, x + 3, y - 5, 10, 4, "#3a2418");
-  rect(ctx, x + 5, y - 1, 2, 2, INK);
-  rect(ctx, x + 9, y - 1, 2, 2, INK);
-  rect(ctx, x + 13, y + 1, 2, 12, "#c0c4cc");
-  rect(ctx, x + 12, y - 1, 4, 3, "#e0c070");
+  blit(ctx, x, y - 2, HERO, HERO_PAL);
 }
 
 function drawMonster(ctx: CanvasRenderingContext2D, x: number, y: number, elite: boolean, magic: boolean): void {
   if (magic) {
-    rect(ctx, x + 3, y - 2, 10, 8, "#5a4880");
-    rect(ctx, x + 4, y + 6, 8, 9, "#3a3058");
-    rect(ctx, x + 5, y + 1, 2, 2, "#f0e2b0");
-    rect(ctx, x + 9, y + 1, 2, 2, "#f0e2b0");
+    rect(ctx, x + 4, y, 8, 7, "#5a4880");
+    rect(ctx, x + 5, y + 7, 6, 7, "#3a3058");
+    px(ctx, x + 6, y + 2, "#f0e2b0");
+    px(ctx, x + 9, y + 2, "#f0e2b0");
     return;
   }
-  rect(ctx, x + 1, y + 5, 12, 8, elite ? "#8a4034" : "#3f6a38");
-  rect(ctx, x + 10, y + 2, 6, 6, elite ? "#8a4034" : "#3f6a38");
-  rect(ctx, x + 13, y + 4, 2, 2, "#f4e6b8");
-  rect(ctx, x + 2, y + 13, 3, 3, INK);
-  rect(ctx, x + 8, y + 13, 3, 3, INK);
+  const body = elite ? "#8a4034" : "#3f6a38";
+  rect(ctx, x + 2, y + 6, 10, 6, body);
+  rect(ctx, x + 9, y + 3, 5, 5, body);
+  px(ctx, x + 12, y + 5, "#f4e6b8");
+  rect(ctx, x + 3, y + 12, 2, 2, "#1a120c");
+  rect(ctx, x + 8, y + 12, 2, 2, "#1a120c");
 }
 
 function drawGround(
@@ -279,38 +461,15 @@ function drawGround(
   else if (tile === 4) drawSnow(ctx, sx, sy, world.seed, x, y);
   else if (tile === 2) drawSwamp(ctx, sx, sy, world.seed, x, y);
   else if (tile === 8 || tile === 9) drawFloor(ctx, sx, sy);
-  else if (tile === 7) drawGrass(ctx, sx, sy, world.seed, x, y, "#6a9a42");
-  else if (tile === 1) drawGrass(ctx, sx, sy, world.seed, x, y, "#3f6e38");
-  else if (tile === 10) drawGrass(ctx, sx, sy, world.seed, x, y, "#74a848");
-  else drawGrass(ctx, sx, sy, world.seed, x, y, "#6aa344");
-}
-
-function exploredBounds(explored: Uint8Array): { minX: number; minY: number; maxX: number; maxY: number } {
-  let minX = MAP_SIZE;
-  let minY = MAP_SIZE;
-  let maxX = 0;
-  let maxY = 0;
-  for (let y = 0; y < MAP_SIZE; y++) {
-    for (let x = 0; x < MAP_SIZE; x++) {
-      if (!isExplored(explored, x, y)) continue;
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-    }
-  }
-  if (minX > maxX) return { minX: 0, minY: 0, maxX: 8, maxY: 8 };
-  return {
-    minX: Math.max(0, minX - 2),
-    minY: Math.max(0, minY - 2),
-    maxX: Math.min(MAP_SIZE - 1, maxX + 2),
-    maxY: Math.min(MAP_SIZE - 1, maxY + 2),
-  };
+  else if (tile === 7) drawGrass(ctx, sx, sy, world.seed, x, y, "#3d6a30", "#5f9440", "#7cb356");
+  else if (tile === 1) drawGrass(ctx, sx, sy, world.seed, x, y, "#2a4e2c", "#3d6e38", "#528a48");
+  else if (tile === 10) drawGrass(ctx, sx, sy, world.seed, x, y, "#4e8a34", "#6aaa42", "#86c45a");
+  else drawGrass(ctx, sx, sy, world.seed, x, y, "#457a32", "#62a03e", "#7cbc52");
 }
 
 export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number, viewH: number): void {
   const hero = sim.save.hero;
-  const zoom = Math.max(3, Math.ceil(Math.max(viewW, viewH) / (TILE * 10)));
+  const zoom = viewW < 700 ? 2 : 3;
   const worldViewW = viewW / zoom;
   const worldViewH = viewH / zoom;
   const camX = hero.x * TILE + TILE / 2 - worldViewW / 2;
@@ -323,7 +482,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
   ctx.save();
   ctx.scale(zoom, zoom);
   const x0 = Math.floor(camX / TILE) - 2;
-  const y0 = Math.floor(camY / TILE) - 2;
+  const y0 = Math.floor(camY / TILE) - 3;
   const x1 = Math.ceil((camX + worldViewW) / TILE) + 2;
   const y1 = Math.ceil((camY + worldViewH) / TILE) + 2;
 
@@ -353,13 +512,13 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
       if (tile === 7) {
         drawWall(ctx, sx, sy, sim.world.seed, x, y);
         const house = houseAt(sim.world, x, y);
-        if (house && y === house.y + house.h - 1 && x !== house.doorX && (x === house.x + 1 || x === house.x + house.w - 2)) {
+        if (house && (heroInside && inside?.id === house.id) && y === house.y + house.h - 1 && x !== house.doorX && (x === house.x + 1 || x === house.x + house.w - 2)) {
           drawWindow(ctx, sx, sy);
         }
-      } else if (tile === 9) {
-        drawDoor(ctx, sx, sy);
+      } else if (tile === 9 && heroInside) {
+        drawDoor(ctx, sx, sy, sim.world.seed, x, y);
       }
-      if (tile === 10 && (y === 46 || y === 49) && x !== 48 && x > 40 && x < 56) drawFence(ctx, sx, sy, false);
+      if (tile === 10 && (y === 46 || y === 49) && x !== 48 && x > 40 && x < 56) drawFence(ctx, sx, sy);
       if (tile === 6 && (x === 43 || x === 53) && (y === 45 || y === 50)) drawBarrel(ctx, sx, sy);
       if (x === 48 && y === 47) drawWell(ctx, sx, sy);
     }
@@ -377,18 +536,19 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
     if (heroInside && inside?.id === house.id) continue;
     const hx = house.x * TILE - camX;
     const hy = house.y * TILE - camY;
-    if (hx > worldViewW + 20 || hy > worldViewH + 20 || hx + house.w * TILE < -20 || hy + house.h * TILE < -24) continue;
-    drawRoof(ctx, house, camX, camY);
+    if (hx > worldViewW + 20 || hy > worldViewH + 24 || hx + house.w * TILE < -20 || hy + house.h * TILE < -28) continue;
     const south = house.y + house.h - 1;
     for (let x = house.x; x < house.x + house.w; x++) {
+      if (!isExplored(sim.explored, x, south)) continue;
       const sx = x * TILE - camX;
       const sy = south * TILE - camY;
-      if (tileAt(sim.world, x, south) === 9) drawDoor(ctx, sx, sy);
+      if (tileAt(sim.world, x, south) === 9) drawDoor(ctx, sx, sy, sim.world.seed, x, south);
       else {
         drawWall(ctx, sx, sy, sim.world.seed, x, south);
         if (x === house.x + 1 || x === house.x + house.w - 2) drawWindow(ctx, sx, sy);
       }
     }
+    drawRoof(ctx, house, camX, camY);
   }
 
   for (const actor of sim.monsters) {
@@ -461,11 +621,6 @@ export function drawFullMap(ctx: CanvasRenderingContext2D, sim: Sim, camera: Map
       if (tile === 7 || tile === 9) color = "#7a7368";
       if (tile === 8) color = "#8a5a32";
       rect(ctx, sx, sy, Math.ceil(scale), Math.ceil(scale), color);
-      if (scale >= 8 && hasTree(sim.world, x, y)) {
-        const kind = treeKind(sim.world.seed, x, y);
-        rect(ctx, sx + scale / 2 - 1, sy + scale / 2, 2, Math.max(2, scale / 2 - 1), "#5a3a22");
-        rect(ctx, sx + 2, sy + 2, Math.max(2, scale - 4), Math.max(2, scale / 2), kind === 1 ? "#1f4a34" : kind === 2 ? "#7aaa48" : "#2f6a32");
-      }
     }
   }
   const hx = originX + sim.save.hero.x * scale;
@@ -477,34 +632,35 @@ export function drawItemIcon(ctx: CanvasRenderingContext2D, kind: string, id: nu
   const size = ctx.canvas.width;
   ctx.imageSmoothingEnabled = false;
   rect(ctx, 0, 0, size, size, "#24180f");
-  const hue = (id * 37) % 50;
   if (kind === "weapon") {
-    rect(ctx, 14, 4, 4, 20, "#d0d4dc");
-    rect(ctx, 10, 20, 12, 3, "#c4a060");
-    rect(ctx, 15, 23, 2, 5, "#6a4528");
+    rect(ctx, 14, 3, 3, 18, "#e4e8f0");
+    rect(ctx, 15, 4, 1, 16, "#ffffff");
+    rect(ctx, 9, 20, 13, 3, "#c4a060");
+    rect(ctx, 14, 23, 3, 6, "#6a4528");
+    px(ctx, 15, 8, "#9aa4b4");
   } else if (kind === "armor") {
-    rect(ctx, 8, 8, 16, 16, "#6a7388");
-    rect(ctx, 10, 10, 12, 4, "#8a93a8");
-    rect(ctx, 12, 16, 8, 6, "#4a5368");
+    rect(ctx, 8, 7, 16, 16, "#6a7388");
+    rect(ctx, 10, 9, 12, 4, "#9aa4b8");
+    rect(ctx, 12, 15, 8, 6, "#4a5368");
+    rect(ctx, 6, 10, 3, 8, "#5a6378");
+    rect(ctx, 23, 10, 3, 8, "#5a6378");
   } else if (kind === "potion") {
-    rect(ctx, 12, 6, 8, 4, "#d8c8a0");
-    rect(ctx, 10, 10, 12, 14, "#3a8a62");
-    rect(ctx, 12, 14, 8, 6, "#62c48a");
+    rect(ctx, 12, 5, 8, 4, "#d8c8a0");
+    rect(ctx, 10, 9, 12, 16, "#2f7a58");
+    rect(ctx, 12, 14, 8, 8, "#62c48a");
+    px(ctx, 13, 15, "#d8ffe8");
   } else if (kind === "poison") {
-    rect(ctx, 12, 6, 8, 4, "#d8c8a0");
-    rect(ctx, 10, 10, 12, 14, "#5a3068");
-    rect(ctx, 13, 15, 6, 5, "#8a50a0");
+    rect(ctx, 12, 5, 8, 4, "#d8c8a0");
+    rect(ctx, 10, 9, 12, 16, "#5a3068");
+    rect(ctx, 13, 15, 6, 6, "#8a50a0");
   } else if (kind === "scroll") {
-    rect(ctx, 8, 6, 16, 20, "#efe2b8");
+    rect(ctx, 8, 5, 16, 22, "#efe2b8");
     rect(ctx, 10, 10, 12, 1, "#8a7040");
     rect(ctx, 10, 14, 12, 1, "#8a7040");
     rect(ctx, 10, 18, 8, 1, "#8a7040");
-  } else if (kind === "material") {
-    rect(ctx, 8, 12, 16, 10, `rgb(${90 + hue}, ${110 + (hue % 20)}, 60)`);
-    rect(ctx, 11, 8, 10, 6, "#c4b48a");
   } else {
-    rect(ctx, 10, 10, 12, 12, "#c4a060");
-    rect(ctx, 13, 13, 6, 6, "#efe2b8");
+    rect(ctx, 9, 9, 14, 14, "#c4a060");
+    rect(ctx, 12, 12, 8, 8, "#efe2b8");
   }
   const border = rarity === "legendary" ? "#e0b040" : rarity === "epic" ? "#b070e0" : rarity === "rare" ? "#60a0e0" : "#6a5438";
   ctx.strokeStyle = border;

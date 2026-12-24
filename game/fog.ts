@@ -1,6 +1,6 @@
 import { MAP_SIZE } from "./world";
 
-export const VISION = 8;
+export const VISION = 16;
 
 export function emptyExplored(): Uint8Array {
   return new Uint8Array(MAP_SIZE * MAP_SIZE);
