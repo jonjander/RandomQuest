@@ -64,11 +64,12 @@ export type BattleView = {
   holdUntil: number;
 };
 
-export type FxKind = "hit" | "hurt" | "spell" | "poison" | "loot" | "gold" | "heal" | "level" | "quest" | "retreat";
+export type FxKind = "hit" | "hurt" | "spell" | "poison" | "loot" | "gold" | "heal" | "level" | "quest" | "retreat" | "exp";
 
 export type FxCue = {
   kind: FxKind;
   at: number;
+  label?: string;
 };
 
 export type Sim = {
@@ -112,11 +113,11 @@ function pushLog(sim: Sim, line: string): void {
   sim.flash = line;
 }
 
-function cue(sim: Sim, kind: FxKind): void {
+function cue(sim: Sim, kind: FxKind, label?: string): void {
   const now = Date.now();
   const last = sim.fx[sim.fx.length - 1];
-  if (last && last.kind === kind && now - last.at < 180) return;
-  sim.fx.push({ kind, at: now });
+  if (last && last.kind === kind && last.label === label && now - last.at < 180) return;
+  sim.fx.push(label ? { kind, at: now, label } : { kind, at: now });
   if (sim.fx.length > 8) sim.fx.splice(0, sim.fx.length - 8);
 }
 
@@ -150,19 +151,20 @@ function monsterDef(actor: MonsterActor): MonsterDef {
   return getCatalog().monsterById.get(actor.defId)!;
 }
 
-function spawnMonsters(seed: number, world: WorldMap, hx: number, hy: number, startKey = 0): MonsterActor[] {
+function spawnMonsters(seed: number, world: WorldMap, hx: number, hy: number, startKey = 0, minDist = 6, maxDist = 24, limit = 18): MonsterActor[] {
   const catalog = getCatalog();
-  const rng = rngFrom(seed, `spawns:${hx}:${hy}:${startKey}`);
+  const rng = rngFrom(seed, `spawns:${hx}:${hy}:${startKey}:${minDist}:${maxDist}`);
   const actors: MonsterActor[] = [];
   let placed = 0;
   let guard = 0;
-  while (placed < 28 && guard < 800) {
+  const span = Math.max(8, maxDist + 4);
+  while (placed < limit && guard < 900) {
     guard += 1;
-    const x = hx + Math.floor(rng() * 73) - 36;
-    const y = hy + Math.floor(rng() * 73) - 36;
+    const x = hx + Math.floor(rng() * (span * 2 + 1)) - span;
+    const y = hy + Math.floor(rng() * (span * 2 + 1)) - span;
     if (!monsterGround(world, x, y)) continue;
     const dist = Math.abs(x - hx) + Math.abs(y - hy);
-    if (dist < 18 || dist > 52) continue;
+    if (dist < minDist || dist > maxDist) continue;
     const biome = biomeAt(world, x, y);
     const village = nearestVillage(world, x, y);
     const fromHome = Math.abs(village.x - VILLAGE_X) + Math.abs(village.y - VILLAGE_Y);
@@ -197,13 +199,25 @@ function refreshMonsters(sim: Sim): void {
     if (wanted !== null && monsterDef(actor).id === wanted) return true;
     return false;
   });
-  const living = sim.monsters.filter((actor) => actor.alive).length;
-  if (living >= 24) return;
-  const extra = spawnMonsters(sim.save.worldSeed, sim.world, h.x, h.y, sim.tick * 40 + sim.monsters.length);
+  const livingActors = sim.monsters.filter((actor) => actor.alive);
+  const onScreen = livingActors.filter((actor) => Math.abs(actor.x - h.x) <= 8 && Math.abs(actor.y - h.y) <= 6).length;
+  if (livingActors.length >= 22 && onScreen >= 3) return;
+  const close = onScreen < 3;
+  const extra = spawnMonsters(
+    sim.save.worldSeed,
+    sim.world,
+    h.x,
+    h.y,
+    sim.tick * 40 + sim.monsters.length,
+    close ? 5 : 8,
+    close ? 10 : 26,
+    close ? 12 : 8,
+  );
   for (const actor of extra) {
+    if (close && (Math.abs(actor.x - h.x) > 8 || Math.abs(actor.y - h.y) > 6)) continue;
     if (sim.monsters.some((entry) => entry.x === actor.x && entry.y === actor.y)) continue;
     sim.monsters.push(actor);
-    if (sim.monsters.filter((entry) => entry.alive).length >= 28) break;
+    if (sim.monsters.filter((entry) => entry.alive).length >= 30) break;
   }
 }
 
@@ -326,7 +340,14 @@ export function createSim(save: SaveBlob): Sim {
     save.log.unshift("The map starts hidden and grows as the hero explores.");
   }
   save.foundVillages ??= [{ x: VILLAGE_X, y: VILLAGE_Y }];
-  const monsters = spawnMonsters(save.worldSeed, world, save.hero.x, save.hero.y);
+  const monsters: MonsterActor[] = [];
+  for (const actor of [
+    ...spawnMonsters(save.worldSeed, world, save.hero.x, save.hero.y, 0, 6, 14, 10),
+    ...spawnMonsters(save.worldSeed, world, save.hero.x, save.hero.y, 40, 12, 26, 12),
+  ]) {
+    if (monsters.some((entry) => entry.x === actor.x && entry.y === actor.y)) continue;
+    monsters.push(actor);
+  }
   keepMonstersWild(world, monsters);
   ensureQuests(save);
   if ((save.quests?.length ?? 0) === 0) {
@@ -680,6 +701,7 @@ function addItem(h: Hero, itemId: number, qty = 1): void {
 
 function grantXp(sim: Sim, amount: number): void {
   const h = hero(sim);
+  if (amount > 0) cue(sim, "exp", `+${amount} exp`);
   h.xp += amount;
   const progress = levelFromXp(h.xp);
   if (progress.level > h.level) {

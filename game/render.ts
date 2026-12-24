@@ -715,6 +715,7 @@ function drawHero(ctx: CanvasRenderingContext2D, x: number, y: number): void {
 }
 
 function drawMonster(ctx: CanvasRenderingContext2D, x: number, y: number, elite: boolean, magic: boolean, name: string): void {
+  rect(ctx, x + 1, y + 2, 15, 14, "rgba(18, 12, 8, 0.55)");
   rect(ctx, x + 2, y + 13, 12, 3, "rgba(16,12,8,0.28)");
   const label = name.toLowerCase();
   if (magic || label.includes("spirit") || label.includes("wraith")) {
@@ -968,19 +969,6 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
     });
   }
 
-  for (const actor of sim.monsters) {
-    if (!actor.alive || !isExplored(sim.explored, actor.x, actor.y)) continue;
-    if (inVillage(sim.world, actor.x, actor.y) || houseAt(sim.world, actor.x, actor.y)) continue;
-    const sx = actor.x * TILE - camX;
-    const sy = actor.y * TILE - camY;
-    if (sx < -TILE || sy < -TILE || sx > worldViewW + TILE || sy > worldViewH + TILE) continue;
-    const def = getCatalog().monsterById.get(actor.defId);
-    pieces.push({
-      depth: actor.y + 0.3,
-      draw: () => drawMonster(ctx, sx, sy, Boolean(def?.elite), Boolean(def?.magic), def?.name ?? ""),
-    });
-  }
-
   pieces.push({
     depth: hero.y + 0.3,
     draw: () => drawHero(ctx, hero.x * TILE - camX, hero.y * TILE - camY),
@@ -1007,6 +995,16 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
       );
     }
   }
+  for (const actor of sim.monsters) {
+    if (!actor.alive || !isExplored(sim.explored, actor.x, actor.y)) continue;
+    if (inVillage(sim.world, actor.x, actor.y) || houseAt(sim.world, actor.x, actor.y)) continue;
+    const sx = actor.x * TILE - camX;
+    const sy = actor.y * TILE - camY;
+    if (sx < -TILE || sy < -TILE || sx > worldViewW + TILE || sy > worldViewH + TILE) continue;
+    const def = getCatalog().monsterById.get(actor.defId);
+    drawMonster(ctx, sx, sy, Boolean(def?.elite), Boolean(def?.magic), def?.name ?? "");
+  }
+  drawHero(ctx, hero.x * TILE - camX, hero.y * TILE - camY);
   drawHeroFx(ctx, sim, hero.x * TILE - camX, hero.y * TILE - camY);
   ctx.restore();
 }
@@ -1193,6 +1191,24 @@ const FX_ICONS: Record<FxKind, string[]> = {
     "................",
     "................",
   ],
+  exp: [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
   retreat: [
     "................",
     "................",
@@ -1224,11 +1240,30 @@ const FX_SPARK: Record<FxKind, string[]> = {
   level: ["#f0d878", "#fff1b0", "#e0b040"],
   quest: ["#f4efe4", "#c4a060", "#8ee07a"],
   retreat: ["#c4a060", "#8a8174", "#e07030"],
+  exp: ["#f0d878", "#fff1b0", "#e0b040"],
 };
 
 function drawHeroFx(ctx: CanvasRenderingContext2D, sim: Sim, hx: number, hy: number): void {
   const now = Date.now();
-  const live = sim.fx.filter((entry) => now - entry.at < 1500).slice(-3);
+  const liveExp = sim.fx.filter((entry) => entry.kind === "exp" && now - entry.at < 1600);
+  const live = sim.fx.filter((entry) => entry.kind !== "exp" && now - entry.at < 1500).slice(-3);
+  liveExp.forEach((entry, index) => {
+    if (!entry.label) return;
+    const age = (now - entry.at) / 1600;
+    const rise = Math.round(age * 16);
+    ctx.font = "bold 8px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const tx = Math.round(hx + 8);
+    const ty = Math.round(hy - 36 - rise - index * 12);
+    const width = Math.ceil(ctx.measureText(entry.label).width) + 6;
+    rect(ctx, tx - width / 2, ty - 6, width, 11, "rgba(18, 12, 8, 0.78)");
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#1a120c";
+    ctx.fillStyle = "#ffe28a";
+    ctx.strokeText(entry.label, tx, ty);
+    ctx.fillText(entry.label, tx, ty);
+  });
   live.forEach((entry, index) => {
     const age = (now - entry.at) / 1500;
     const rise = Math.round(age * 18);
