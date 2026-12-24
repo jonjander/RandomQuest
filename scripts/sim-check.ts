@@ -32,7 +32,7 @@ for (let i = 0; i < 8000; i++) {
   if (sim.mode === "turns") sawTurns = true;
   if (hero.kills > 0) fought = true;
   if (hero.lootCount > 0) looted = true;
-  if (leftVillage && hero.villageVisits > 1 && hero.x === VILLAGE_X && hero.y === VILLAGE_Y) returned = true;
+  if (leftVillage && hero.villageVisits > 1 && (sim.save.foundVillages ?? []).some((village) => village.x === hero.x && village.y === hero.y)) returned = true;
   if (hero.hp < 1) throw new Error("hero died");
 }
 
@@ -61,7 +61,7 @@ console.log(JSON.stringify(summary, null, 2));
 if (!moved || !fought || !looted || !returned) {
   throw new Error("simulation did not complete the idle loop");
 }
-if (startExplored >= 96 * 96 || countExplored(sim.explored) <= startExplored) {
+if (countExplored(sim.explored) <= startExplored) {
   throw new Error("map exploration did not grow from a partial start");
 }
 if (sim.save.hero.lootCount < 1) {

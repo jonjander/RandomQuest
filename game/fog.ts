@@ -1,58 +1,99 @@
-import { MAP_SIZE } from "./world";
+import { inBounds } from "./world";
 
 export const VISION = 16;
+const CHUNK = 32;
 
-export function emptyExplored(): Uint8Array {
-  return new Uint8Array(MAP_SIZE * MAP_SIZE);
+export type FogMap = {
+  chunks: Map<string, Uint8Array>;
+  count: number;
+};
+
+function chunkCoord(value: number): number {
+  return Math.floor(value / CHUNK);
 }
 
-export function exploredIndex(x: number, y: number): number {
-  return y * MAP_SIZE + x;
+function chunkKey(cx: number, cy: number): string {
+  return `${cx},${cy}`;
 }
 
-export function isExplored(explored: Uint8Array, x: number, y: number): boolean {
-  if (x < 0 || y < 0 || x >= MAP_SIZE || y >= MAP_SIZE) return false;
-  return explored[exploredIndex(x, y)] === 1;
+function localIndex(x: number, y: number): number {
+  const lx = ((x % CHUNK) + CHUNK) % CHUNK;
+  const ly = ((y % CHUNK) + CHUNK) % CHUNK;
+  return ly * CHUNK + lx;
 }
 
-export function revealAround(explored: Uint8Array, cx: number, cy: number, radius = VISION): number {
+export function emptyExplored(): FogMap {
+  return { chunks: new Map(), count: 0 };
+}
+
+export function isExplored(explored: FogMap, x: number, y: number): boolean {
+  if (!inBounds(x, y)) return false;
+  const chunk = explored.chunks.get(chunkKey(chunkCoord(x), chunkCoord(y)));
+  if (!chunk) return false;
+  return chunk[localIndex(x, y)] === 1;
+}
+
+function markExplored(explored: FogMap, x: number, y: number): boolean {
+  const key = chunkKey(chunkCoord(x), chunkCoord(y));
+  let chunk = explored.chunks.get(key);
+  if (!chunk) {
+    chunk = new Uint8Array(CHUNK * CHUNK);
+    explored.chunks.set(key, chunk);
+  }
+  const index = localIndex(x, y);
+  if (chunk[index]) return false;
+  chunk[index] = 1;
+  explored.count += 1;
+  return true;
+}
+
+export function revealAround(explored: FogMap, cx: number, cy: number, radius = VISION): number {
   let added = 0;
   const r2 = radius * radius;
   for (let y = cy - radius; y <= cy + radius; y++) {
     for (let x = cx - radius; x <= cx + radius; x++) {
-      if (x < 0 || y < 0 || x >= MAP_SIZE || y >= MAP_SIZE) continue;
+      if (!inBounds(x, y)) continue;
       const dx = x - cx;
       const dy = y - cy;
       if (dx * dx + dy * dy > r2) continue;
-      const index = exploredIndex(x, y);
-      if (explored[index] === 0) {
-        explored[index] = 1;
-        added += 1;
-      }
+      if (markExplored(explored, x, y)) added += 1;
     }
   }
   return added;
 }
 
-export function countExplored(explored: Uint8Array): number {
-  let count = 0;
-  for (let i = 0; i < explored.length; i++) if (explored[i]) count += 1;
-  return count;
+export function countExplored(explored: FogMap): number {
+  return explored.count;
 }
 
-export function packExplored(explored: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < explored.length; i++) binary += String.fromCharCode(explored[i] ?? 0);
-  return btoa(binary);
+export function packExplored(explored: FogMap): string {
+  const packed: Record<string, string> = {};
+  for (const [key, chunk] of explored.chunks) {
+    let binary = "";
+    for (let i = 0; i < chunk.length; i++) binary += String.fromCharCode(chunk[i] ?? 0);
+    packed[key] = btoa(binary);
+  }
+  return JSON.stringify({ v: 2, chunks: packed });
 }
 
-export function unpackExplored(packed: string | undefined): Uint8Array {
+export function unpackExplored(packed: string | undefined): FogMap {
   const explored = emptyExplored();
   if (!packed) return explored;
   try {
-    const binary = atob(packed);
-    const limit = Math.min(binary.length, explored.length);
-    for (let i = 0; i < limit; i++) explored[i] = binary.charCodeAt(i) ? 1 : 0;
+    if (packed.startsWith("{")) {
+      const parsed = JSON.parse(packed) as { v?: number; chunks?: Record<string, string> };
+      if (parsed?.v !== 2 || !parsed.chunks) return explored;
+      for (const [key, value] of Object.entries(parsed.chunks)) {
+        const binary = atob(value);
+        const chunk = new Uint8Array(CHUNK * CHUNK);
+        for (let i = 0; i < Math.min(binary.length, chunk.length); i++) {
+          chunk[i] = binary.charCodeAt(i) ? 1 : 0;
+          if (chunk[i]) explored.count += 1;
+        }
+        explored.chunks.set(key, chunk);
+      }
+      return explored;
+    }
   } catch {
     return emptyExplored();
   }

@@ -140,6 +140,7 @@ export type SaveBlob = {
   explored?: string;
   quests?: Quest[];
   questsDone?: number;
+  foundVillages?: Array<{ x: number; y: number }>;
 };
 
 export type CombatMode = "explore" | "direct" | "turns" | "returning" | "village";

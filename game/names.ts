@@ -58,6 +58,10 @@ export const KIND_SV: Record<string, string> = {
   trinket: "trinket",
 };
 
+export function plainName(name: string): string {
+  return name.replace(/\s*#\d+/g, "").replace(/\s+/g, " ").trim();
+}
+
 export const BIOME_SV: Record<string, string> = {
   village: "Village",
   plains: "Plains",

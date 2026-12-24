@@ -1,5 +1,5 @@
 import { getCatalog, lootFor } from "./catalog";
-import { countExplored, isExplored, packExplored, revealAround, unpackExplored, VISION } from "./fog";
+import { countExplored, isExplored, packExplored, revealAround, unpackExplored, VISION, type FogMap } from "./fog";
 import {
   activeFetchCache,
   activeKillTarget,
@@ -12,23 +12,29 @@ import {
   turnInQuests,
 } from "./quests";
 import { rngFrom } from "./rng";
-import { BIOME_SV, CLASS_SV } from "./names";
+import { BIOME_SV, CLASS_SV, plainName } from "./names";
 import { levelFromXp } from "./xp";
 import { refreshVitals } from "./hero";
 import {
-  MAP_SIZE,
   VILLAGE_X,
   VILLAGE_Y,
   biomeAt,
   findNearestWalkable,
   generateWorld,
+  hasTree,
   houseAt,
+  housesOf,
   inBounds,
   inVillage,
   isInsideHouse,
+  nearestVillage,
   stepToward,
+  tileAt,
+  villageAt,
   villageDistance,
+  villagesNear,
   walkable,
+  type Village,
   type WorldMap,
 } from "./world";
 import type { CombatMode, Hero, MonsterDef, SaveBlob } from "./types";
@@ -69,7 +75,7 @@ export type Sim = {
   save: SaveBlob;
   world: WorldMap;
   monsters: MonsterActor[];
-  explored: Uint8Array;
+  explored: FogMap;
   mode: CombatMode;
   targetKey: string | null;
   turn: TurnState | null;
@@ -87,10 +93,12 @@ export type Sim = {
   lastDy: number;
   leavingVillage: boolean;
   questPatience: number;
+  returnVillage: { x: number; y: number };
 };
 
 export const BAG_CAPACITY = 12;
 const TRAIL_LIMIT = 36;
+export const MONSTER_SIGHT = 7;
 const STEP_DIRS = [
   [1, 0],
   [-1, 0],
@@ -128,8 +136,9 @@ function rememberExplored(sim: Sim): void {
   const after = countExplored(sim.explored);
   sim.save.explored = packExplored(sim.explored);
   if (after >= before + 12) {
-    pushLog(sim, `${hero(sim).name} explores new ground. The map shows ${after} tiles.`);
+    pushLog(sim, `${hero(sim).name} walks farther, and more of the hidden country comes into view.`);
   }
+  noteFoundVillages(sim);
 }
 
 function hero(sim: Sim): Hero {
@@ -140,27 +149,23 @@ function monsterDef(actor: MonsterActor): MonsterDef {
   return getCatalog().monsterById.get(actor.defId)!;
 }
 
-function spawnMonsters(seed: number, world: WorldMap): MonsterActor[] {
+function spawnMonsters(seed: number, world: WorldMap, hx: number, hy: number, startKey = 0): MonsterActor[] {
   const catalog = getCatalog();
-  const rng = rngFrom(seed, "spawns");
+  const rng = rngFrom(seed, `spawns:${hx}:${hy}:${startKey}`);
   const actors: MonsterActor[] = [];
   let placed = 0;
   let guard = 0;
-  while (placed < 96 && guard < 8000) {
+  while (placed < 28 && guard < 800) {
     guard += 1;
-    const nearRing = placed < 18;
-    const x = nearRing
-      ? 48 + Math.floor(rng() * 25) - 12
-      : 2 + Math.floor(rng() * (MAP_SIZE - 4));
-    const y = nearRing
-      ? 48 + Math.floor(rng() * 25) - 12
-      : 2 + Math.floor(rng() * (MAP_SIZE - 4));
-    if (!walkable(world, x, y) || inVillage(world, x, y)) continue;
-    const dist = villageDistance(x, y);
-    if (dist < 18) continue;
-    if (nearRing && dist > 26) continue;
+    const x = hx + Math.floor(rng() * 73) - 36;
+    const y = hy + Math.floor(rng() * 73) - 36;
+    if (!monsterGround(world, x, y)) continue;
+    const dist = Math.abs(x - hx) + Math.abs(y - hy);
+    if (dist < 18 || dist > 52) continue;
     const biome = biomeAt(world, x, y);
-    const levelHint = nearRing ? 1 + (placed % 3) : Math.max(2, Math.min(48, Math.floor(dist / 3) + 1));
+    const village = nearestVillage(world, x, y);
+    const fromHome = Math.abs(village.x - VILLAGE_X) + Math.abs(village.y - VILLAGE_Y);
+    const levelHint = Math.max(1, Math.min(48, 1 + Math.floor(fromHome / 40) + Math.floor(dist / 8)));
     const pool = catalog.monsters.filter(
       (monster) => monster.level >= Math.max(1, levelHint - 1) && monster.level <= levelHint + 2,
     );
@@ -168,7 +173,7 @@ function spawnMonsters(seed: number, world: WorldMap): MonsterActor[] {
     const choices = biomePool.length > 0 ? biomePool : pool;
     const scaled = choices[Math.floor(rng() * choices.length)] ?? catalog.monsters[0]!;
     actors.push({
-      key: `m${placed}`,
+      key: `m${startKey + placed}`,
       defId: scaled.id,
       x,
       y,
@@ -181,8 +186,28 @@ function spawnMonsters(seed: number, world: WorldMap): MonsterActor[] {
   return actors;
 }
 
+function refreshMonsters(sim: Sim): void {
+  const h = hero(sim);
+  const wanted = activeKillTarget(sim.save);
+  sim.monsters = sim.monsters.filter((actor) => {
+    const dist = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
+    if (dist <= 90) return true;
+    if (sim.targetKey === actor.key) return true;
+    if (wanted !== null && monsterDef(actor).id === wanted) return true;
+    return false;
+  });
+  const living = sim.monsters.filter((actor) => actor.alive).length;
+  if (living >= 24) return;
+  const extra = spawnMonsters(sim.save.worldSeed, sim.world, h.x, h.y, sim.tick * 40 + sim.monsters.length);
+  for (const actor of extra) {
+    if (sim.monsters.some((entry) => entry.x === actor.x && entry.y === actor.y)) continue;
+    sim.monsters.push(actor);
+    if (sim.monsters.filter((entry) => entry.alive).length >= 28) break;
+  }
+}
+
 function monsterGround(world: WorldMap, x: number, y: number): boolean {
-  return walkable(world, x, y) && !inVillage(world, x, y) && !houseAt(world, x, y) && villageDistance(x, y) >= 16;
+  return walkable(world, x, y) && !inVillage(world, x, y) && !houseAt(world, x, y) && villageDistance(world, x, y) >= 16;
 }
 
 function wildernessSpot(world: WorldMap, x: number, y: number): { x: number; y: number } {
@@ -194,7 +219,8 @@ function wildernessSpot(world: WorldMap, x: number, y: number): { x: number; y: 
       }
     }
   }
-  return { x: VILLAGE_X, y: VILLAGE_Y + 16 };
+  const village = nearestVillage(world, x, y);
+  return { x: village.x, y: village.y + 16 };
 }
 
 function keepMonstersWild(world: WorldMap, monsters: MonsterActor[]): void {
@@ -204,6 +230,71 @@ function keepMonstersWild(world: WorldMap, monsters: MonsterActor[]): void {
     actor.x = spot.x;
     actor.y = spot.y;
   }
+}
+
+function sightBlocked(world: WorldMap, x: number, y: number): boolean {
+  const tile = tileAt(world, x, y);
+  return tile === 5 || tile === 7 || hasTree(world, x, y);
+}
+
+export function monsterSeesHero(world: WorldMap, mx: number, my: number, hx: number, hy: number): boolean {
+  const dx = hx - mx;
+  const dy = hy - my;
+  if (dx * dx + dy * dy > MONSTER_SIGHT * MONSTER_SIGHT) return false;
+  if (dx === 0 && dy === 0) return true;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  for (let i = 1; i < steps; i++) {
+    const x = Math.round(mx + (dx * i) / steps);
+    const y = Math.round(my + (dy * i) / steps);
+    if (x === mx && y === my) continue;
+    if (x === hx && y === hy) continue;
+    if (sightBlocked(world, x, y)) return false;
+  }
+  return true;
+}
+
+function occupiedByMonster(sim: Sim, x: number, y: number, ignoreKey: string): boolean {
+  return sim.monsters.some((actor) => actor.alive && actor.key !== ignoreKey && actor.x === x && actor.y === y);
+}
+
+function chaseStep(sim: Sim, actor: MonsterActor): void {
+  const h = hero(sim);
+  const options = [{ x: actor.x, y: actor.y }];
+  for (const [dx, dy] of STEP_DIRS) options.push({ x: actor.x + dx, y: actor.y + dy });
+  let best: { x: number; y: number; dist: number } | null = null;
+  const here = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
+  for (const option of options) {
+    if (!monsterGround(sim.world, option.x, option.y)) continue;
+    if (occupiedByMonster(sim, option.x, option.y, actor.key)) continue;
+    const dist = Math.abs(option.x - h.x) + Math.abs(option.y - h.y);
+    if (dist > here) continue;
+    if (!best || dist < best.dist) best = { x: option.x, y: option.y, dist };
+  }
+  if (!best) return;
+  actor.x = best.x;
+  actor.y = best.y;
+}
+
+function chaseSeenHero(sim: Sim): void {
+  const h = hero(sim);
+  if (inVillage(sim.world, h.x, h.y) || isInsideHouse(sim.world, h.x, h.y)) return;
+  if (sim.mode !== "explore" && sim.mode !== "returning") return;
+  const seers = sim.monsters
+    .filter((actor) => actor.alive && monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y))
+    .sort((a, b) => (Math.abs(a.x - h.x) + Math.abs(a.y - h.y)) - (Math.abs(b.x - h.x) + Math.abs(b.y - h.y)));
+  for (const actor of seers) {
+    if (adjacent(h, actor)) continue;
+    chaseStep(sim, actor);
+  }
+  keepMonstersWild(sim.world, sim.monsters);
+}
+
+function engageAdjacent(sim: Sim): void {
+  if (sim.mode !== "explore" && sim.mode !== "returning") return;
+  const h = hero(sim);
+  if (villageDistance(sim.world, h.x, h.y) <= 14 || inVillage(sim.world, h.x, h.y)) return;
+  const foe = foeWithin(sim, 1);
+  if (foe && adjacent(h, foe)) beginCombat(sim, foe);
 }
 
 export function createSim(save: SaveBlob): Sim {
@@ -217,7 +308,8 @@ export function createSim(save: SaveBlob): Sim {
   if (save.log.length === 0 || !save.log.some((line) => line.includes("map starts hidden") || line.includes("Kartan"))) {
     save.log.unshift("The map starts hidden and grows as the hero explores.");
   }
-  const monsters = spawnMonsters(save.worldSeed, world);
+  save.foundVillages ??= [{ x: VILLAGE_X, y: VILLAGE_Y }];
+  const monsters = spawnMonsters(save.worldSeed, world, save.hero.x, save.hero.y);
   keepMonstersWild(world, monsters);
   ensureQuests(save);
   if ((save.quests?.length ?? 0) === 0) {
@@ -245,7 +337,35 @@ export function createSim(save: SaveBlob): Sim {
     lastDy: 0,
     leavingVillage: true,
     questPatience: 0,
+    returnVillage: { x: VILLAGE_X, y: VILLAGE_Y },
   };
+}
+
+function noteFoundVillages(sim: Sim): void {
+  const h = hero(sim);
+  sim.save.foundVillages ??= [{ x: VILLAGE_X, y: VILLAGE_Y }];
+  for (const village of villagesNear(sim.world, h.x, h.y, 1)) {
+    const seen = isExplored(sim.explored, village.x, village.y) || villageAt(sim.world, h.x, h.y)?.x === village.x && villageAt(sim.world, h.x, h.y)?.y === village.y;
+    if (!seen) continue;
+    if (sim.save.foundVillages.some((entry) => entry.x === village.x && entry.y === village.y)) continue;
+    sim.save.foundVillages.push({ x: village.x, y: village.y });
+    pushLog(sim, `${h.name} finds another village and remembers the road back.`);
+  }
+}
+
+function nearestFoundVillage(sim: Sim): { x: number; y: number } {
+  const h = hero(sim);
+  const found = sim.save.foundVillages?.length ? sim.save.foundVillages : [{ x: VILLAGE_X, y: VILLAGE_Y }];
+  let best = found[0]!;
+  let bestDist = Math.abs(h.x - best.x) + Math.abs(h.y - best.y);
+  for (const village of found) {
+    const dist = Math.abs(h.x - village.x) + Math.abs(h.y - village.y);
+    if (dist < bestDist) {
+      best = village;
+      bestDist = dist;
+    }
+  }
+  return best;
 }
 
 function livingNear(sim: Sim): MonsterActor | null {
@@ -281,7 +401,6 @@ function livingNear(sim: Sim): MonsterActor | null {
 function pickHuntTarget(sim: Sim): MonsterActor | null {
   const h = hero(sim);
   const wanted = activeKillTarget(sim.save);
-  const rng = rngFrom(sim.save.worldSeed, `hunt:${sim.tick}:${h.x}:${h.y}:${h.kills}`);
   const candidates: Array<{ actor: MonsterActor; score: number }> = [];
   for (const actor of sim.monsters) {
     if (!actor.alive) continue;
@@ -290,15 +409,14 @@ function pickHuntTarget(sim: Sim): MonsterActor | null {
     if (wanted === null && def.level > h.level + 4) continue;
     const dist = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
     const fog = fogScore(sim.explored, actor.x, actor.y);
-    const score = fog * 5 - dist * 0.22 - trailHits(sim, actor.x, actor.y) * 4 + rng() * 12;
+    const score = fog * 5 - dist * 0.22 - trailHits(sim, actor.x, actor.y) * 4;
     candidates.push({ actor, score });
   }
   if (candidates.length === 0) return wanted === null ? null : livingNear(sim);
   const fresh = candidates.filter((entry) => fogScore(sim.explored, entry.actor.x, entry.actor.y) > 0);
   const pool = fresh.length > 0 ? fresh : candidates;
-  pool.sort((a, b) => b.score - a.score);
-  const choices = pool.slice(0, Math.min(3, pool.length));
-  return choices[Math.floor(rng() * choices.length)]!.actor;
+  pool.sort((a, b) => b.score - a.score || a.actor.key.localeCompare(b.actor.key));
+  return pool[0]!.actor;
 }
 
 function foeWithin(sim: Sim, range: number): MonsterActor | null {
@@ -317,7 +435,7 @@ function foeWithin(sim: Sim, range: number): MonsterActor | null {
   return best;
 }
 
-function fogScore(explored: Uint8Array, x: number, y: number): number {
+function fogScore(explored: FogMap, x: number, y: number): number {
   let score = 0;
   const r2 = VISION * VISION;
   for (let dy = -VISION; dy <= VISION; dy += 2) {
@@ -348,11 +466,11 @@ function recentUnique(sim: Sim, window: number): number {
   return seen.size;
 }
 
-function unseenInside(explored: Uint8Array, x: number, y: number): boolean {
+function unseenInside(explored: FogMap, x: number, y: number): boolean {
   return inBounds(x, y) && !isExplored(explored, x, y);
 }
 
-function isFrontier(explored: Uint8Array, x: number, y: number): boolean {
+function isFrontier(explored: FogMap, x: number, y: number): boolean {
   if (unseenInside(explored, x, y)) return true;
   return (
     unseenInside(explored, x + 1, y)
@@ -364,38 +482,25 @@ function isFrontier(explored: Uint8Array, x: number, y: number): boolean {
 
 function frontierGoals(sim: Sim): Array<{ x: number; y: number; dist: number }> {
   const h = hero(sim);
-  const seen = new Uint8Array(MAP_SIZE * MAP_SIZE);
-  const qx = new Int16Array(MAP_SIZE * MAP_SIZE);
-  const qy = new Int16Array(MAP_SIZE * MAP_SIZE);
-  const qd = new Int16Array(MAP_SIZE * MAP_SIZE);
+  const seen = new Set<string>([`${h.x},${h.y}`]);
+  const queue: Array<{ x: number; y: number; dist: number }> = [{ x: h.x, y: h.y, dist: 0 }];
   let head = 0;
-  let tail = 0;
-  seen[h.y * MAP_SIZE + h.x] = 1;
-  qx[tail] = h.x;
-  qy[tail] = h.y;
-  qd[tail] = 0;
-  tail += 1;
   const goals: Array<{ x: number; y: number; dist: number }> = [];
-  while (head < tail && goals.length < 36) {
-    const cx = qx[head]!;
-    const cy = qy[head]!;
-    const dist = qd[head]!;
+  while (head < queue.length && goals.length < 36) {
+    const current = queue[head]!;
     head += 1;
-    if (dist > 0 && isFrontier(sim.explored, cx, cy) && walkable(sim.world, cx, cy)) {
-      goals.push({ x: cx, y: cy, dist });
+    if (current.dist > 0 && isFrontier(sim.explored, current.x, current.y) && walkable(sim.world, current.x, current.y)) {
+      goals.push(current);
     }
-    if (dist >= 56) continue;
+    if (current.dist >= 56) continue;
     for (const [dx, dy] of STEP_DIRS) {
-      const nx = cx + dx;
-      const ny = cy + dy;
+      const nx = current.x + dx;
+      const ny = current.y + dy;
       if (!inBounds(nx, ny) || !walkable(sim.world, nx, ny)) continue;
-      const id = ny * MAP_SIZE + nx;
-      if (seen[id]) continue;
-      seen[id] = 1;
-      qx[tail] = nx;
-      qy[tail] = ny;
-      qd[tail] = dist + 1;
-      tail += 1;
+      const id = `${nx},${ny}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      queue.push({ x: nx, y: ny, dist: current.dist + 1 });
     }
   }
   return goals;
@@ -403,48 +508,41 @@ function frontierGoals(sim: Sim): Array<{ x: number; y: number; dist: number }> 
 
 function pickWanderGoal(sim: Sim): { x: number; y: number } {
   const h = hero(sim);
-  const rng = rngFrom(sim.save.worldSeed, `goal:${sim.tick}:${h.x}:${h.y}:${h.kills}`);
   const looping = sim.trail.length >= 12 && recentUnique(sim, 12) < 6;
   const goals = frontierGoals(sim);
   if (goals.length > 0) {
-    const leavingVillage = sim.leavingVillage || villageDistance(h.x, h.y) <= 18;
-    const open = goals.filter((goal) => villageDistance(goal.x, goal.y) >= 18 && !inVillage(sim.world, goal.x, goal.y));
+    const leavingVillage = sim.leavingVillage || villageDistance(sim.world, h.x, h.y) <= 18;
+    const open = goals.filter((goal) => villageDistance(sim.world, goal.x, goal.y) >= 18 && !inVillage(sim.world, goal.x, goal.y));
     const source = open.length > 0 ? open : goals;
     const scored = source.map((goal) => {
       const fog = fogScore(sim.explored, goal.x, goal.y);
-      const outward = leavingVillage ? villageDistance(goal.x, goal.y) * 1.4 : 0;
-      const score = fog * 4 + outward - goal.dist * (looping ? 0.08 : 0.32) - trailHits(sim, goal.x, goal.y) * 6 + rng() * 16;
+      const outward = leavingVillage ? villageDistance(sim.world, goal.x, goal.y) * 1.4 : 0;
+      const score = fog * 4 + outward - goal.dist * (looping ? 0.08 : 0.32) - trailHits(sim, goal.x, goal.y) * 6;
       return { ...goal, score };
     });
-    scored.sort((a, b) => b.score - a.score);
+    scored.sort((a, b) => b.score - a.score || a.dist - b.dist || a.x - b.x || a.y - b.y);
     const pool = leavingVillage
-      ? scored.filter((goal) => villageDistance(goal.x, goal.y) >= Math.max(26, villageDistance(h.x, h.y) + 8))
+      ? scored.filter((goal) => villageDistance(sim.world, goal.x, goal.y) >= Math.max(26, villageDistance(sim.world, h.x, h.y) + 8))
       : scored;
-    const choices = (pool.length > 0 ? pool : scored).slice(0, Math.min(3, (pool.length > 0 ? pool : scored).length));
-    const picked = choices[Math.floor(rng() * choices.length)]!;
+    const picked = (pool.length > 0 ? pool : scored)[0]!;
     return { x: picked.x, y: picked.y };
   }
-  for (let attempt = 0; attempt < 16; attempt++) {
-    const tx = 1 + Math.floor(rng() * (MAP_SIZE - 2));
-    const ty = 1 + Math.floor(rng() * (MAP_SIZE - 2));
+  for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]] as const) {
+    const tx = h.x + dx * 16;
+    const ty = h.y + dy * 16;
     if (!walkable(sim.world, tx, ty)) continue;
     if (trailHits(sim, tx, ty) > 0) continue;
-    if (Math.abs(tx - h.x) + Math.abs(ty - h.y) < 8) continue;
     return { x: tx, y: ty };
   }
   return { x: h.x, y: h.y };
 }
 
 function pathCrossesVillage(world: WorldMap, x: number, y: number, tx: number, ty: number): boolean {
-  let cx = x;
-  let cy = y;
-  for (let i = 0; i < 140; i++) {
-    if (cx === tx && cy === ty) return false;
-    const step = stepToward(world, cx, cy, tx, ty);
-    if (step.x === cx && step.y === cy) return false;
-    cx = step.x;
-    cy = step.y;
-    if (inVillage(world, cx, cy) || villageDistance(cx, cy) <= 12) return true;
+  const steps = Math.max(Math.abs(tx - x), Math.abs(ty - y), 1);
+  for (let i = 1; i <= steps; i++) {
+    const cx = Math.round(x + ((tx - x) * i) / steps);
+    const cy = Math.round(y + ((ty - y) * i) / steps);
+    if (inVillage(world, cx, cy) || villageDistance(world, cx, cy) <= 12) return true;
   }
   return false;
 }
@@ -454,9 +552,13 @@ function stepQuest(sim: Sim, tx: number, ty: number): boolean {
   if (pathCrossesVillage(sim.world, h.x, h.y, tx, ty)) return false;
   const step = stepToward(sim.world, h.x, h.y, tx, ty);
   if (step.x === h.x && step.y === h.y) return false;
-  if ((inVillage(sim.world, step.x, step.y) || villageDistance(step.x, step.y) <= 16) && villageDistance(h.x, h.y) > 16) return false;
-  h.x = step.x;
-  h.y = step.y;
+  if ((inVillage(sim.world, step.x, step.y) || villageDistance(sim.world, step.x, step.y) <= 16) && villageDistance(sim.world, h.x, h.y) > 16) return false;
+  const steady = breakPace(sim, step);
+  if (steady.x === h.x && steady.y === h.y) return false;
+  sim.lastDx = steady.x - h.x;
+  sim.lastDy = steady.y - h.y;
+  h.x = steady.x;
+  h.y = steady.y;
   return true;
 }
 
@@ -464,8 +566,8 @@ function wanderExplore(sim: Sim): void {
   const h = hero(sim);
   const goal = sim.wanderGoal;
   const arrived = Boolean(goal && h.x === goal.x && h.y === goal.y);
-  const staleFog = Boolean(goal && sim.wanderAge > 8 && fogScore(sim.explored, goal.x, goal.y) === 0 && countExplored(sim.explored) < MAP_SIZE * MAP_SIZE);
-  if (!goal || arrived || sim.wanderAge > 28 || staleFog) {
+  const staleFog = Boolean(goal && sim.wanderAge > 8 && fogScore(sim.explored, goal.x, goal.y) === 0);
+  if (!goal || arrived || staleFog || sim.wanderAge > 48) {
     sim.wanderGoal = pickWanderGoal(sim);
     sim.wanderAge = 0;
   }
@@ -474,7 +576,6 @@ function wanderExplore(sim: Sim): void {
   let step = stepToward(sim.world, h.x, h.y, target.x, target.y);
   const blocked = step.x === h.x && step.y === h.y;
   if (blocked) {
-    const rng = rngFrom(sim.save.worldSeed, `step:${sim.tick}:${h.x}:${h.y}`);
     let best: { x: number; y: number; score: number } | null = null;
     for (const [dx, dy] of STEP_DIRS) {
       const nx = h.x + dx;
@@ -482,32 +583,53 @@ function wanderExplore(sim: Sim): void {
       if (!walkable(sim.world, nx, ny)) continue;
       const score = fogScore(sim.explored, nx, ny) * 3
         - trailHits(sim, nx, ny) * 8
-        - (dx === -sim.lastDx && dy === -sim.lastDy ? 12 : 0)
-        + rng() * 7;
+        - (dx === -sim.lastDx && dy === -sim.lastDy ? 12 : 0);
       if (!best || score > best.score) best = { x: nx, y: ny, score };
     }
     if (best) step = best;
     sim.wanderGoal = null;
   }
-  const here = villageDistance(h.x, h.y);
-  if (sim.leavingVillage && !inVillage(sim.world, h.x, h.y) && !isInsideHouse(sim.world, h.x, h.y) && villageDistance(step.x, step.y) < here) {
-    const rng = rngFrom(sim.save.worldSeed, `out:${sim.tick}:${h.x}:${h.y}`);
+  const here = villageDistance(sim.world, h.x, h.y);
+  if (sim.leavingVillage && !inVillage(sim.world, h.x, h.y) && !isInsideHouse(sim.world, h.x, h.y) && villageDistance(sim.world, step.x, step.y) < here) {
     let best: { x: number; y: number; score: number } | null = null;
     for (const [dx, dy] of STEP_DIRS) {
       const nx = h.x + dx;
       const ny = h.y + dy;
       if (!walkable(sim.world, nx, ny)) continue;
-      const outward = villageDistance(nx, ny);
+      const outward = villageDistance(sim.world, nx, ny);
       if (outward < here) continue;
-      const score = outward * 4 + fogScore(sim.explored, nx, ny) * 3 - trailHits(sim, nx, ny) * 6 + rng() * 4;
+      const score = outward * 4 + fogScore(sim.explored, nx, ny) * 3 - trailHits(sim, nx, ny) * 6;
       if (!best || score > best.score) best = { x: nx, y: ny, score };
     }
     if (best) step = best;
   }
+  step = breakPace(sim, step);
   sim.lastDx = step.x - h.x;
   sim.lastDy = step.y - h.y;
   h.x = step.x;
   h.y = step.y;
+}
+
+function breakPace(sim: Sim, step: { x: number; y: number }): { x: number; y: number } {
+  const h = hero(sim);
+  const trail = sim.trail;
+  if (trail.length < 4) return step;
+  const a = trail[trail.length - 1]!;
+  const b = trail[trail.length - 2]!;
+  const c = trail[trail.length - 3]!;
+  const d = trail[trail.length - 4]!;
+  const pacing = a.x === c.x && a.y === c.y && b.x === d.x && b.y === d.y;
+  if (!pacing) return step;
+  let best: { x: number; y: number; score: number } | null = null;
+  for (const [dx, dy] of STEP_DIRS) {
+    const nx = h.x + dx;
+    const ny = h.y + dy;
+    if (!walkable(sim.world, nx, ny)) continue;
+    if (nx === b.x && ny === b.y) continue;
+    const score = fogScore(sim.explored, nx, ny) * 3 - trailHits(sim, nx, ny) * 8 + (dx === sim.lastDx && dy === sim.lastDy ? 4 : 0);
+    if (!best || score > best.score) best = { x: nx, y: ny, score };
+  }
+  return best ? { x: best.x, y: best.y } : step;
 }
 
 function rememberTrail(sim: Sim): void {
@@ -548,16 +670,14 @@ function grantXp(sim: Sim, amount: number): void {
     h.hp = h.maxHp;
     h.mp = h.maxMp;
     cue(sim, "level");
-    pushLog(sim, `${h.name} reaches level ${h.level}.`);
+    pushLog(sim, `${h.name} grows stronger and reaches a new level.`);
   }
 }
 
 function chooseCombat(sim: Sim, actor: MonsterActor): "direct" | "turns" {
   const def = monsterDef(actor);
   const h = hero(sim);
-  const roll = rngFrom(sim.save.worldSeed, `fight:${actor.key}:${h.kills}`)();
-  if (def.elite || def.level >= h.level + 3) return "turns";
-  if (roll > 0.5) return "turns";
+  if (def.elite || def.level >= h.level + 2) return "turns";
   return "direct";
 }
 
@@ -567,8 +687,8 @@ function beginCombat(sim: Sim, actor: MonsterActor): void {
   sim.mode = mode;
   const def = monsterDef(actor);
   const opening = mode === "turns"
-    ? `${hero(sim).name} meets ${def.name} in turn-based combat. The foe has ${actor.hp} health.`
-    : `${hero(sim).name} clashes with ${def.name} on the map. The foe has ${actor.hp} health.`;
+    ? `${hero(sim).name} meets ${plainName(def.name)} and settles into a careful fight.`
+    : `${hero(sim).name} clashes with ${plainName(def.name)} on the open road.`;
   if (mode === "turns") {
     sim.turn = {
       monsterKey: actor.key,
@@ -609,13 +729,13 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   if (def.gold > 0) cue(sim, "gold");
   if (drop.kind === "weapon" && drop.power > (getCatalog().itemById.get(h.weaponId)?.power ?? 0)) {
     h.weaponId = drop.id;
-    pushLog(sim, `${h.name} picks up ${drop.name}.`);
+    pushLog(sim, `${h.name} picks up ${plainName(drop.name)}.`);
   } else if (drop.kind === "armor" && drop.power > (h.armorId ? getCatalog().itemById.get(h.armorId)?.power ?? 0 : 0)) {
     h.armorId = drop.id;
-    pushLog(sim, `${h.name} equips ${drop.name}.`);
+    pushLog(sim, `${h.name} equips ${plainName(drop.name)}.`);
   }
-  const lootLine = `${h.name} looted ${parts.join(", ")}.`;
-  const fallLine = `${def.name} falls. ${h.name} gains ${def.xp} XP.`;
+  const lootLine = `${h.name} gathers gold and ${plainName(drop.name)} from the fallen foe.`;
+  const fallLine = `${plainName(def.name)} falls, and ${h.name} is left standing.`;
   if (sim.battle) {
     sim.battle = { title: sim.battle.title, lines: [...sim.battle.lines, fallLine, lootLine].slice(-8), holdUntil: sim.tick + 10 };
   }
@@ -637,6 +757,7 @@ function wound(sim: Sim, amount: number): void {
   h.hp = Math.max(1, h.hp - Math.max(1, amount));
   if (h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
     sim.mode = "returning";
+    sim.returnVillage = nearestFoundVillage(sim);
     sim.targetKey = null;
     sim.turn = null;
     if (sim.battle) sim.battle = { ...sim.battle, holdUntil: sim.tick + 8 };
@@ -653,7 +774,7 @@ function castOrStrike(sim: Sim, actor: MonsterActor): number {
     const spell = catalog.spells[(h.level + h.kills) % catalog.spells.length]!;
     if (h.mp >= spell.mana) {
       h.mp -= spell.mana;
-      const spellLine = `${h.name} casts ${spell.name} at ${monsterDef(actor).name}.`;
+      const spellLine = `${h.name} casts ${plainName(spell.name)} at ${plainName(monsterDef(actor).name)}.`;
       if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turn-based battle" : "Battle in the world", spellLine);
       else pushLog(sim, spellLine);
       cue(sim, "spell");
@@ -667,7 +788,7 @@ function castOrStrike(sim: Sim, actor: MonsterActor): number {
       if (poisonItem.qty <= 0) h.inventory = h.inventory.filter((slot) => slot.qty > 0);
       const poison = catalog.poisons[poisonItem.itemId % catalog.poisons.length]!;
       actor.hp -= poison.damage;
-      const poisonLine = `${h.name} coats the weapon with ${poison.name}.`;
+      const poisonLine = `${h.name} coats the weapon with ${plainName(poison.name)}.`;
       if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turn-based battle" : "Battle in the world", poisonLine);
       else pushLog(sim, poisonLine);
       cue(sim, "poison");
@@ -696,7 +817,7 @@ function resolveDirect(sim: Sim): void {
   noteBattle(
     sim,
     "Battle in the world",
-    `${h.name} hits ${def.name} for ${dmg} damage. The foe drops from ${before} to ${Math.max(0, actor.hp)} health.`,
+    `${h.name} strikes ${plainName(def.name)}, and the foe reels from the blow.`,
   );
   cue(sim, "hit");
   if (actor.hp <= 0) {
@@ -707,7 +828,7 @@ function resolveDirect(sim: Sim): void {
   if (def.magic) incoming += 1;
   if (def.poison && rngFrom(sim.save.worldSeed, `poison:${sim.tick}`)() > 0.6) {
     h.poisoned = 3;
-    noteBattle(sim, "Battle in the world", `${def.name} poisons ${h.name}. The poison lasts three breaths.`);
+    noteBattle(sim, "Battle in the world", `${plainName(def.name)} poisons ${h.name}, and the venom starts to burn.`);
     cue(sim, "poison");
   }
   const hpBefore = h.hp;
@@ -717,7 +838,7 @@ function resolveDirect(sim: Sim): void {
     noteBattle(
       sim,
       "Battle in the world",
-      `${def.name} strikes back for ${incoming} damage. ${h.name} has ${h.hp} health left, down from ${hpBefore}.`,
+      `${plainName(def.name)} strikes back, and ${h.name} feels the wound.`,
     );
   }
 }
@@ -736,12 +857,12 @@ function resolveTurn(sim: Sim): void {
   const dmg = Math.max(1, castOrStrike(sim, actor) - Math.floor(def.defense / 4));
   turn.foeHp -= dmg;
   actor.hp = turn.foeHp;
-  const strike = `Round ${turn.round}: ${h.name} attacks ${def.name} for ${dmg} damage. The foe has ${Math.max(0, turn.foeHp)} health left, down from ${foeBefore}.`;
+  const strike = `${h.name} attacks ${plainName(def.name)}, pressing the fight.`;
   turn.lines.push(strike);
   noteBattle(sim, "Turn-based battle", strike);
   cue(sim, "hit");
   if (turn.foeHp <= 0) {
-    turn.lines.push(`${def.name} is defeated.`);
+    turn.lines.push(`${plainName(def.name)} is defeated.`);
     turn.done = true;
     finishKill(sim, actor);
     return;
@@ -750,7 +871,7 @@ function resolveTurn(sim: Sim): void {
   const heroBefore = turn.heroHp;
   turn.heroHp = Math.max(1, turn.heroHp - incoming);
   h.hp = turn.heroHp;
-  const reply = `${def.name} answers for ${incoming} damage. ${h.name} has ${h.hp} health left, down from ${heroBefore}.`;
+  const reply = `${plainName(def.name)} answers, and ${h.name} staggers from the hit.`;
   turn.lines.push(reply);
   noteBattle(sim, "Turn-based battle", reply);
   cue(sim, "hurt");
@@ -762,6 +883,7 @@ function resolveTurn(sim: Sim): void {
     noteBattle(sim, "Turn-based battle", flee);
     if (sim.battle) sim.battle.holdUntil = sim.tick + 8;
     sim.mode = "returning";
+    sim.returnVillage = nearestFoundVillage(sim);
     sim.turn = null;
     sim.targetKey = null;
   }
@@ -851,7 +973,9 @@ function villageTurn(sim: Sim): void {
   h.villageVisits += 1;
   cue(sim, "heal");
   if (earned > 0) cue(sim, "gold");
-  pushLog(sim, `The village heals ${h.name}. Sold ${sold} goods for ${earned} gold.`);
+  pushLog(sim, earned > 0
+    ? `The village tends ${h.name}'s wounds and buys the spare goods.`
+    : `The village tends ${h.name}'s wounds and sends the hero onward.`);
   const turnedIn = turnInQuests(sim.save);
   const offered = offerQuests(sim.save, sim.world, sim.monsters);
   for (const line of turnedIn) pushLog(sim, line);
@@ -859,7 +983,7 @@ function villageTurn(sim: Sim): void {
   cueQuest(sim, turnedIn);
   cueQuest(sim, offered);
   if (turnedIn.some((line) => line.includes(" gold"))) cue(sim, "gold");
-  if (turnedIn.some((line) => line.includes("rewards") && !line.includes(" gold"))) cue(sim, "loot");
+  if (turnedIn.some((line) => line.includes(" gives "))) cue(sim, "loot");
   sim.mode = "explore";
   sim.leavingVillage = true;
   sim.wanderGoal = null;
@@ -886,8 +1010,19 @@ function visitHouse(sim: Sim): boolean {
     sim.houseTarget = null;
     return false;
   }
-  h.x = step.x;
-  h.y = step.y;
+  const steady = breakPace(sim, step);
+  if (steady.x === h.x && steady.y === h.y) {
+    sim.houseTarget = null;
+    return false;
+  }
+  sim.lastDx = steady.x - h.x;
+  sim.lastDy = steady.y - h.y;
+  h.x = steady.x;
+  h.y = steady.y;
+  if (sim.trail.length >= 8 && recentUnique(sim, 8) < 4) {
+    sim.houseTarget = null;
+    return false;
+  }
   return true;
 }
 
@@ -907,6 +1042,7 @@ function explore(sim: Sim): void {
   const needsTurnIn = readyToTurnIn(sim.save);
   if (needsHeal || bagFull || needsTurnIn) {
     sim.mode = "returning";
+    sim.returnVillage = nearestFoundVillage(sim);
     if (needsTurnIn) pushLog(sim, `${h.name} heads for the village to turn in a quest.`);
     else if (needsHeal) {
       cue(sim, "retreat");
@@ -915,13 +1051,13 @@ function explore(sim: Sim): void {
     return;
   }
   const nearby = foeWithin(sim, 4);
-  if (nearby && adjacent(h, nearby) && villageDistance(h.x, h.y) > 14) {
+  if (nearby && adjacent(h, nearby) && villageDistance(sim.world, h.x, h.y) > 14) {
     beginCombat(sim, nearby);
     return;
   }
-  if (inVillage(sim.world, h.x, h.y) || villageDistance(h.x, h.y) <= 16) sim.leavingVillage = true;
+  if (inVillage(sim.world, h.x, h.y) || villageDistance(sim.world, h.x, h.y) <= 16) sim.leavingVillage = true;
   if (sim.leavingVillage) {
-    if (villageDistance(h.x, h.y) > 22) sim.leavingVillage = false;
+    if (villageDistance(sim.world, h.x, h.y) > 22) sim.leavingVillage = false;
     else {
       wanderExplore(sim);
       return;
@@ -960,24 +1096,31 @@ function explore(sim: Sim): void {
 
 function returning(sim: Sim): void {
   const h = hero(sim);
-  if (h.x === VILLAGE_X && h.y === VILLAGE_Y) {
+  const target = sim.returnVillage ?? nearestFoundVillage(sim);
+  if (h.x === target.x && h.y === target.y) {
     sim.mode = "village";
     return;
   }
-  const step = stepToward(sim.world, h.x, h.y, VILLAGE_X, VILLAGE_Y);
+  const step = stepToward(sim.world, h.x, h.y, target.x, target.y);
   if (step.x === h.x && step.y === h.y) {
-    const alt = findNearestWalkable(sim.world, VILLAGE_X, VILLAGE_Y);
-    const next = stepToward(sim.world, h.x, h.y, alt.x, alt.y);
+    const alt = findNearestWalkable(sim.world, target.x, target.y);
+    const next = breakPace(sim, stepToward(sim.world, h.x, h.y, alt.x, alt.y));
+    sim.lastDx = next.x - h.x;
+    sim.lastDy = next.y - h.y;
     h.x = next.x;
     h.y = next.y;
     return;
   }
-  h.x = step.x;
-  h.y = step.y;
+  const steady = breakPace(sim, step);
+  sim.lastDx = steady.x - h.x;
+  sim.lastDy = steady.y - h.y;
+  h.x = steady.x;
+  h.y = steady.y;
 }
 
 export function stepSim(sim: Sim): void {
   sim.tick += 1;
+  refreshMonsters(sim);
   keepMonstersWild(sim.world, sim.monsters);
   for (const actor of sim.monsters) {
     if (!actor.alive && actor.respawnAt > 0 && sim.tick >= actor.respawnAt) {
@@ -994,7 +1137,9 @@ export function stepSim(sim: Sim): void {
   else if (sim.mode === "returning") returning(sim);
   else if (sim.mode === "village") {
     villageTurn(sim);
-    const house = sim.world.houses[(h.villageVisits + sim.world.seed) % Math.max(1, sim.world.houses.length)];
+    const village = villageAt(sim.world, h.x, h.y) ?? nearestVillage(sim.world, h.x, h.y);
+    const houses = housesOf(village);
+    const house = houses[(h.villageVisits + sim.world.seed) % Math.max(1, houses.length)];
     if (house && h.villageVisits % 3 === 0) {
       sim.houseTarget = {
         x: house.doorX,
@@ -1007,6 +1152,8 @@ export function stepSim(sim: Sim): void {
     }
   }
   else explore(sim);
+  chaseSeenHero(sim);
+  engageAdjacent(sim);
   rememberTrail(sim);
   rememberExplored(sim);
   sim.fx = sim.fx.filter((entry) => Date.now() - entry.at < 1800);

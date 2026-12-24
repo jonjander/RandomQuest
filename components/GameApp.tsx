@@ -422,7 +422,7 @@ function Watch({ save }: { save: SaveBlob }) {
           )}
           {panel === "minimap" && (
             <div className="map-well">
-              <p className="muted" data-explored={exploredCount}>Explored {exploredCount} of {96 * 96} tiles</p>
+              <p className="muted" data-explored={exploredCount}>Explored {exploredCount} tiles</p>
               <canvas ref={miniRef} className="mini-canvas" width={192} height={192} aria-label="Minimap" />
             </div>
           )}

@@ -1,7 +1,7 @@
 import { createSave, emptyAttributes } from "../game/hero";
 import { countExplored, emptyExplored, revealAround } from "../game/fog";
 import { createSim, stepSim } from "../game/sim";
-import { generateWorld, MAP_SIZE, stepToward, villageDistance, VILLAGE_X, VILLAGE_Y } from "../game/world";
+import { generateWorld, stepToward, villageDistance, VILLAGE_X, VILLAGE_Y } from "../game/world";
 import { rngFrom } from "../game/rng";
 
 const SEEDS = [424242, 7, 99, 123456, 2026];
@@ -15,8 +15,8 @@ function aimlessExplored(seed: number, ticks: number): number {
   revealAround(explored, x, y);
   for (let tick = 1; tick <= ticks; tick++) {
     const rng = rngFrom(seed, `wander:${tick}:${x}:${y}`);
-    const tx = Math.max(1, Math.min(MAP_SIZE - 2, x + Math.floor(rng() * 7) - 3));
-    const ty = Math.max(1, Math.min(MAP_SIZE - 2, y + Math.floor(rng() * 7) - 3));
+    const tx = x + Math.floor(rng() * 7) - 3;
+    const ty = y + Math.floor(rng() * 7) - 3;
     const step = stepToward(world, x, y, tx, ty);
     x = step.x;
     y = step.y;
@@ -44,12 +44,12 @@ function smartRun(seed: number, ticks: number) {
   for (let i = 1; i <= ticks; i++) {
     stepSim(sim);
     const hero = sim.save.hero;
-    if (villageDistance(hero.x, hero.y) > 16) {
+    if (villageDistance(sim.world, hero.x, hero.y) > 16) {
       leftVillage = true;
       if (leftAt < 0) leftAt = i;
     }
     if (hero.kills > 0) fought = true;
-    if (leftVillage && hero.villageVisits > 1 && hero.x === VILLAGE_X && hero.y === VILLAGE_Y) returned = true;
+    if (leftVillage && hero.villageVisits > 1 && (sim.save.foundVillages ?? []).some((village) => village.x === hero.x && village.y === hero.y)) returned = true;
     if (hero.hp < 1) throw new Error(`hero died on seed ${seed}`);
     if (i === 200) exploredAt200 = countExplored(sim.explored);
     if (i === 800) exploredAt800 = countExplored(sim.explored);

@@ -1,16 +1,17 @@
 import { getCatalog } from "./catalog";
-import { isExplored } from "./fog";
+import { isExplored, type FogMap } from "./fog";
 import { valueNoise } from "./rng";
 import {
-  MAP_SIZE,
   TILE,
   biomeAt,
   hasTree,
   houseAt,
+  housesInView,
   inVillage,
   isInsideHouse,
   tileAt,
   treeKind,
+  villageAt,
   type House,
   type WorldMap,
 } from "./world";
@@ -457,7 +458,7 @@ function drawInterior(ctx: CanvasRenderingContext2D, house: House, camX: number,
   }
 }
 
-function tileVisible(explored: Uint8Array, camX: number, camY: number, px_: number, py: number): boolean {
+function tileVisible(explored: FogMap, camX: number, camY: number, px_: number, py: number): boolean {
   const tx = Math.floor((px_ + camX) / TILE);
   const ty = Math.floor((py + camY) / TILE);
   return isExplored(explored, tx, ty);
@@ -465,7 +466,7 @@ function tileVisible(explored: Uint8Array, camX: number, camY: number, px_: numb
 
 function plotClipped(
   ctx: CanvasRenderingContext2D,
-  explored: Uint8Array,
+  explored: FogMap,
   camX: number,
   camY: number,
   x: number,
@@ -478,7 +479,7 @@ function plotClipped(
 
 function fillClipped(
   ctx: CanvasRenderingContext2D,
-  explored: Uint8Array,
+  explored: FogMap,
   camX: number,
   camY: number,
   x: number,
@@ -494,7 +495,7 @@ function fillClipped(
 
 function canopyBlob(
   ctx: CanvasRenderingContext2D,
-  explored: Uint8Array,
+  explored: FogMap,
   camX: number,
   camY: number,
   cx: number,
@@ -533,7 +534,7 @@ function drawTreeCanopy(
   sy: number,
   tick: number,
   seed: number,
-  explored: Uint8Array,
+  explored: FogMap,
   camX: number,
   camY: number,
   compact: boolean,
@@ -578,7 +579,7 @@ function drawTreeTrunk(
   kind: number,
   sx: number,
   sy: number,
-  explored: Uint8Array,
+  explored: FogMap,
   camX: number,
   camY: number,
 ): void {
@@ -607,7 +608,7 @@ function drawTreeTrunk(
 function drawProp(
   ctx: CanvasRenderingContext2D,
   world: WorldMap,
-  explored: Uint8Array,
+  explored: FogMap,
   x: number,
   y: number,
   sx: number,
@@ -656,7 +657,7 @@ function drawProp(
 function drawDock(
   ctx: CanvasRenderingContext2D,
   world: WorldMap,
-  explored: Uint8Array,
+  explored: FogMap,
   x: number,
   y: number,
   sx: number,
@@ -773,7 +774,7 @@ function groundTone(tile: number): string {
 function blendGroundEdges(
   ctx: CanvasRenderingContext2D,
   world: WorldMap,
-  explored: Uint8Array,
+  explored: FogMap,
   x: number,
   y: number,
   sx: number,
@@ -893,7 +894,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
 
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
-      if (x < 0 || y < 0 || x >= MAP_SIZE || y >= MAP_SIZE) continue;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
       const sx = x * TILE - camX;
       const sy = y * TILE - camY;
       if (!isExplored(sim.explored, x, y)) {
@@ -907,7 +908,8 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
     }
   }
 
-  for (const house of sim.world.houses) {
+  const viewHouses = housesInView(sim.world, x0, y0, x1, y1);
+  for (const house of viewHouses) {
     if (heroInside && inside?.id === house.id) drawInterior(ctx, house, camX, camY);
   }
 
@@ -924,10 +926,11 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
       } else if (tile === 9 && heroInside && !(house && y === house.y + house.h - 1)) {
         drawDoor(ctx, sx, sy, sim.world.seed, x, y, timber);
       }
-      if (tile === 10 && (y === 46 || y === 49) && x !== 48 && x > 40 && x < 56) drawFence(ctx, sx, sy);
-      if (tile === 6 && (x === 43 || x === 53) && (y === 45 || y === 50)) drawBarrel(ctx, sx, sy);
-      if (tile === 6 && (x === 45 || x === 51) && y === 48) drawCrate(ctx, sx, sy);
-      if (x === 48 && y === 47) drawWell(ctx, sx, sy);
+      const village = villageAt(sim.world, x, y);
+      if (village && tile === 10 && (y === village.y - 2 || y === village.y + 1) && x !== village.x && x > village.x - 8 && x < village.x + 8) drawFence(ctx, sx, sy);
+      if (village && tile === 6 && (x === village.x - 5 || x === village.x + 5) && (y === village.y - 3 || y === village.y + 2)) drawBarrel(ctx, sx, sy);
+      if (village && tile === 6 && (x === village.x - 3 || x === village.x + 3) && y === village.y) drawCrate(ctx, sx, sy);
+      if (village && x === village.x && y === village.y - 1) drawWell(ctx, sx, sy);
     }
   }
 
@@ -953,7 +956,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
     }
   }
 
-  for (const house of sim.world.houses) {
+  for (const house of viewHouses) {
     if (heroInside && inside?.id === house.id) continue;
     const hx = house.x * TILE - camX;
     const hy = house.y * TILE - camY;
@@ -1256,19 +1259,24 @@ function drawHeroFx(ctx: CanvasRenderingContext2D, sim: Sim, hx: number, hy: num
 export function drawMinimap(
   ctx: CanvasRenderingContext2D,
   world: WorldMap,
-  explored: Uint8Array,
+  explored: FogMap,
   hx: number,
   hy: number,
   monsters: Sim["monsters"],
 ): void {
   const scale = 2;
+  const span = Math.floor(ctx.canvas.width / scale);
+  const x0 = hx - Math.floor(span / 2);
+  const y0 = hy - Math.floor(span / 2);
   ctx.imageSmoothingEnabled = false;
-  for (let y = 0; y < MAP_SIZE; y++) {
-    for (let x = 0; x < MAP_SIZE; x++) {
-      const tile = tileAt(world, x, y);
-      let color = isExplored(explored, x, y) ? (BIOME_MINI[biomeAt(world, x, y)] ?? "#222") : FOG;
-      if (isExplored(explored, x, y) && (tile === 7 || tile === 8 || tile === 9)) color = "#8a5a32";
-      if (isExplored(explored, x, y) && tile === 6) color = "#b0aaa0";
+  for (let y = 0; y < span; y++) {
+    for (let x = 0; x < span; x++) {
+      const wx = x0 + x;
+      const wy = y0 + y;
+      const tile = tileAt(world, wx, wy);
+      let color = isExplored(explored, wx, wy) ? (BIOME_MINI[biomeAt(world, wx, wy)] ?? "#222") : FOG;
+      if (isExplored(explored, wx, wy) && (tile === 7 || tile === 8 || tile === 9)) color = "#8a5a32";
+      if (isExplored(explored, wx, wy) && tile === 6) color = "#b0aaa0";
       rect(ctx, x * scale, y * scale, scale, scale, color);
     }
   }
@@ -1276,9 +1284,12 @@ export function drawMinimap(
   for (const actor of monsters) {
     if (!actor.alive || !isExplored(explored, actor.x, actor.y)) continue;
     if (inVillage(world, actor.x, actor.y) || houseAt(world, actor.x, actor.y)) continue;
-    ctx.fillRect(actor.x * scale, actor.y * scale, 1, 1);
+    const mx = actor.x - x0;
+    const my = actor.y - y0;
+    if (mx < 0 || my < 0 || mx >= span || my >= span) continue;
+    ctx.fillRect(mx * scale, my * scale, 1, 1);
   }
-  rect(ctx, hx * scale - 1, hy * scale - 1, 3, 3, "#d04040");
+  rect(ctx, (hx - x0) * scale - 1, (hy - y0) * scale - 1, 3, 3, "#d04040");
 }
 
 export type MapCamera = {
@@ -1294,10 +1305,10 @@ export function drawFullMap(ctx: CanvasRenderingContext2D, sim: Sim, camera: Map
   const originY = canvas.height / 2 - camera.y * scale;
   ctx.imageSmoothingEnabled = false;
   rect(ctx, 0, 0, canvas.width, canvas.height, FOG);
-  const x0 = Math.max(0, Math.floor(-originX / scale) - 1);
-  const y0 = Math.max(0, Math.floor(-originY / scale) - 1);
-  const x1 = Math.min(MAP_SIZE - 1, Math.ceil((canvas.width - originX) / scale) + 1);
-  const y1 = Math.min(MAP_SIZE - 1, Math.ceil((canvas.height - originY) / scale) + 1);
+  const x0 = Math.floor(-originX / scale) - 1;
+  const y0 = Math.floor(-originY / scale) - 1;
+  const x1 = Math.ceil((canvas.width - originX) / scale) + 1;
+  const y1 = Math.ceil((canvas.height - originY) / scale) + 1;
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       const sx = originX + x * scale;
