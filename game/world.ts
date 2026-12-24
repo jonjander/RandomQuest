@@ -62,8 +62,8 @@ function tileFor(biome: BiomeId, seed: number, x: number, y: number): TileId {
 const HOUSE_SPECS: Array<Omit<House, "id">> = [
   { x: 42, y: 41, w: 5, h: 4, doorX: 44, doorY: 44, style: 0 },
   { x: 50, y: 41, w: 5, h: 4, doorX: 52, doorY: 44, style: 1 },
-  { x: 42, y: 51, w: 5, h: 4, doorX: 44, doorY: 51, style: 2 },
-  { x: 50, y: 51, w: 5, h: 4, doorX: 52, doorY: 51, style: 3 },
+  { x: 42, y: 51, w: 5, h: 4, doorX: 44, doorY: 54, style: 2 },
+  { x: 50, y: 51, w: 5, h: 4, doorX: 52, doorY: 54, style: 3 },
 ];
 
 function stampHouse(tiles: TileId[], house: House): void {
@@ -165,6 +165,12 @@ export function hasTree(world: WorldMap, x: number, y: number): boolean {
 
 export function villageDistance(x: number, y: number): number {
   return Math.abs(x - VILLAGE_X) + Math.abs(y - VILLAGE_Y);
+}
+
+export function inVillage(world: WorldMap, x: number, y: number): boolean {
+  if (houseAt(world, x, y)) return true;
+  if (!inBounds(x, y)) return false;
+  return biomeAt(world, x, y) === "village";
 }
 
 const DIRS = [

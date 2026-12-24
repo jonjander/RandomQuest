@@ -1,11 +1,13 @@
 import { getCatalog } from "./catalog";
 import { isExplored } from "./fog";
+import { valueNoise } from "./rng";
 import {
   MAP_SIZE,
   TILE,
   biomeAt,
   hasTree,
   houseAt,
+  inVillage,
   isInsideHouse,
   tileAt,
   treeKind,
@@ -50,112 +52,158 @@ function blit(ctx: CanvasRenderingContext2D, sx: number, sy: number, rows: strin
   }
 }
 
-function drawGrass(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number, dark: string, mid: string, light: string): void {
+function shadeGrass(seed: number, wx: number, wy: number, dark: string, mid: string, light: string, lush: string): string {
+  const broad = valueNoise(seed, wx, wy, 11);
+  const fine = valueNoise(seed ^ 0x51ed, wx, wy, 4);
+  const fleck = hash(seed, wx, wy);
+  if (broad > 0.68 && fine > 0.52) return lush;
+  if (fine < 0.28) return dark;
+  if (fine > 0.74 || broad > 0.8) return light;
+  if (fleck % 31 === 0) return light;
+  if (fleck % 37 === 0) return dark;
+  return mid;
+}
+
+function drawGrass(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  seed: number,
+  x: number,
+  y: number,
+  dark: string,
+  mid: string,
+  light: string,
+): void {
+  const lush = light;
   for (let py = 0; py < TILE; py++) {
     for (let px_ = 0; px_ < TILE; px_++) {
-      const wx = x * TILE + px_;
-      const wy = y * TILE + py;
-      const n = hash(seed, wx, wy);
-      const wave = hash(seed ^ 0x9e3779b9, Math.floor(wx / 6), Math.floor(wy / 5));
-      const tone = (wave >>> 5) % 6;
-      let color = mid;
-      if (tone === 0) color = light;
-      else if (tone === 1) color = dark;
-      if ((n >>> 3) % 17 === 0) color = ((n >>> 2) & 1) ? light : dark;
-      px(ctx, sx + px_, sy + py, color);
+      px(ctx, sx + px_, sy + py, shadeGrass(seed, x * TILE + px_, y * TILE + py, dark, mid, light, lush));
     }
   }
   const n = hash(seed, x, y);
-  if (n % 4 === 0) {
-    px(ctx, sx + 3, sy + 11, dark);
-    px(ctx, sx + 4, sy + 9, light);
-    px(ctx, sx + 5, sy + 12, dark);
-    px(ctx, sx + 4, sy + 13, mid);
+  if (n % 3 === 0) {
+    const bx = 2 + (n % 11);
+    const by = 6 + ((n >> 3) % 7);
+    px(ctx, sx + bx, sy + by, dark);
+    px(ctx, sx + bx, sy + by - 1, light);
+    px(ctx, sx + bx + 1, sy + by - 2, mid);
   }
-  if (n % 5 === 0) {
-    px(ctx, sx + 4, sy + 6, "#f0d24a");
-    px(ctx, sx + 5, sy + 6, "#f4e28a");
-    px(ctx, sx + 4, sy + 7, "#3d7a32");
+  if (n % 5 === 1) {
+    px(ctx, sx + 4 + (n % 6), sy + 5 + ((n >> 2) % 6), "#e7c84a");
+    px(ctx, sx + 5 + (n % 6), sy + 5 + ((n >> 2) % 6), "#f3e39a");
   }
-  if (n % 7 === 0) {
-    px(ctx, sx + 11, sy + 10, "#e07090");
-    px(ctx, sx + 12, sy + 10, "#f0a0b4");
-    px(ctx, sx + 11, sy + 11, "#8a4060");
+  if (n % 7 === 2) {
+    px(ctx, sx + 9, sy + 9, "#d46888");
+    px(ctx, sx + 10, sy + 9, "#f0a0b4");
+    px(ctx, sx + 9, sy + 10, "#7a3858");
   }
-  if (n % 9 === 0) {
-    px(ctx, sx + 9, sy + 4, "#f4f0d8");
-    px(ctx, sx + 10, sy + 4, "#efe6b0");
+  if (n % 8 === 3) {
+    px(ctx, sx + 11, sy + 4, "#f4f0d8");
+    px(ctx, sx + 12, sy + 5, "#efe6b0");
   }
 }
 
 function drawCobble(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
-  const n = hash(seed, x, y);
   for (let py = 0; py < TILE; py++) {
     for (let px_ = 0; px_ < TILE; px_++) {
       const wx = x * TILE + px_;
       const wy = y * TILE + py;
-      const grain = hash(seed, wx, wy);
-      let color = grain % 6 === 0 ? "#9a7044" : grain % 5 === 0 ? "#6e4c2c" : "#846038";
-      if ((wy + (grain % 3)) % 7 === 0) color = "#5c3e24";
+      const cellX = Math.floor((wx + ((wy >> 2) & 1) * 2) / 5);
+      const cellY = Math.floor((wy + ((wx >> 2) & 1)) / 4);
+      const n = hash(seed, cellX, cellY);
+      const edge = (wx + ((wy >> 2) & 1) * 2) % 5 === 0 || (wy + ((wx >> 2) & 1)) % 4 === 0;
+      let color = edge ? "#6a6258" : n % 3 === 0 ? "#c8c0b2" : n % 3 === 1 ? "#b3aa9c" : "#9e9588";
+      if (!edge && hash(seed, wx, wy) % 11 === 0) color = "#ddd6ca";
+      if (edge && hash(seed, wx, wy) % 4 === 0) color = "#7d7468";
       px(ctx, sx + px_, sy + py, color);
     }
   }
-  if (n % 3 === 0) {
-    rect(ctx, sx + 3, sy + 5, 4, 3, "#b7b1a6");
-    px(ctx, sx + 4, sy + 5, "#e4dfd4");
-  }
-  if (n % 4 === 0) {
-    rect(ctx, sx + 10, sy + 10, 3, 2, "#c8c2b6");
-  }
 }
 
-function drawWater(ctx: CanvasRenderingContext2D, sx: number, sy: number, tick: number, x: number, y: number): void {
+function drawWater(ctx: CanvasRenderingContext2D, sx: number, sy: number, tick: number, seed: number, x: number, y: number): void {
   for (let py = 0; py < TILE; py++) {
-    const deep = py > 10 ? "#1d5270" : py > 5 ? "#2a6a8c" : "#3480a0";
-    rect(ctx, sx, sy + py, TILE, 1, deep);
-  }
-  for (let i = 0; i < 4; i++) {
-    const wave = (tick + x * 2 + y + i * 4) % 14;
-    rect(ctx, sx + wave, sy + 3 + i * 3, 5, 1, i % 2 ? "#9fd0de" : "#1c4e68");
-    px(ctx, sx + ((wave + 6) % 16), sy + 4 + i * 3, "#d7f2f6");
+    for (let px_ = 0; px_ < TILE; px_++) {
+      const wx = x * TILE + px_;
+      const wy = y * TILE + py;
+      const depth = valueNoise(seed ^ 19, wx, wy, 14);
+      const ripple = valueNoise(seed ^ 3, wx + tick * 0.4, wy, 7);
+      let color = depth > 0.55 ? "#1d5474" : depth > 0.38 ? "#2a6d90" : "#3b86a6";
+      if (ripple > 0.72 && (wy + Math.floor(tick / 5)) % 5 === 0) color = "#8ec4d4";
+      else if (ripple > 0.6) color = "#4f96b0";
+      px(ctx, sx + px_, sy + py, color);
+    }
   }
 }
 
 function drawSand(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
-  rect(ctx, sx, sy, TILE, TILE, "#d2b56a");
-  const n = hash(seed, x, y);
-  for (let i = 0; i < 8; i++) px(ctx, sx + ((n + i * 5) % 16), sy + ((n + i * 9) % 16), i % 2 ? "#e6d08a" : "#b8924a");
-}
-
-function drawSnow(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
-  rect(ctx, sx, sy, TILE, TILE, "#e7e4dc");
-  const n = hash(seed, x, y);
-  for (let i = 0; i < 6; i++) px(ctx, sx + ((n + i * 6) % 16), sy + ((n + i * 4) % 16), "#ffffff");
-  rect(ctx, sx, sy + 14, TILE, 2, "#cfcabe");
-}
-
-function drawSwamp(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
-  drawGrass(ctx, sx, sy, seed, x, y, "#2f4030", "#4a5c38", "#5d7348");
-  rect(ctx, sx + 2, sy + 9, 7, 4, "#345048");
-  px(ctx, sx + 4, sy + 10, "#6a8a78");
-  if (hash(seed, x, y) % 2 === 0) {
-    rect(ctx, sx + 6, sy + 3, 1, 8, "#2a3824");
-    rect(ctx, sx + 10, sy + 5, 1, 7, "#31442c");
+  for (let py = 0; py < TILE; py++) {
+    for (let px_ = 0; px_ < TILE; px_++) {
+      const wx = x * TILE + px_;
+      const wy = y * TILE + py;
+      const n = valueNoise(seed, wx, wy, 10);
+      const fleck = hash(seed, wx, wy);
+      let color = n > 0.62 ? "#e4cc86" : n < 0.34 ? "#c4a45c" : "#d4b56c";
+      if (fleck % 17 === 0) color = "#f0e0a8";
+      if (fleck % 21 === 0) color = "#b8924e";
+      px(ctx, sx + px_, sy + py, color);
+    }
   }
 }
 
-function drawFloor(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
+function drawSnow(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
+  for (let py = 0; py < TILE; py++) {
+    for (let px_ = 0; px_ < TILE; px_++) {
+      const wx = x * TILE + px_;
+      const wy = y * TILE + py;
+      const n = valueNoise(seed ^ 7, wx, wy, 12);
+      let color = n > 0.6 ? "#f7f5f0" : n < 0.34 ? "#d5d0c6" : "#e8e4dc";
+      if (hash(seed, wx, wy) % 19 === 0) color = "#ffffff";
+      px(ctx, sx + px_, sy + py, color);
+    }
+  }
+}
+
+function drawSwamp(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
+  drawGrass(ctx, sx, sy, seed, x, y, "#2a3c2c", "#455838", "#5c7044");
+  const n = hash(seed, x, y);
+  if (n % 2 === 0) {
+    rect(ctx, sx + 2, sy + 8, 8, 5, "#2c4844");
+    px(ctx, sx + 4, sy + 9, "#6d8f7c");
+    px(ctx, sx + 7, sy + 10, "#1d3330");
+  }
+  if (n % 3 === 0) {
+    rect(ctx, sx + 6, sy + 2, 1, 9, "#2a3824");
+    rect(ctx, sx + 11, sy + 4, 1, 8, "#31442c");
+    px(ctx, sx + 6, sy + 1, "#6f8a40");
+  }
+}
+
+function drawFloor(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
   for (let py = 0; py < TILE; py++) {
     const plank = py % 4 === 0 ? "#6a4324" : py % 4 === 1 ? "#a06a38" : "#8c5830";
     rect(ctx, sx, sy + py, TILE, 1, plank);
   }
-  rect(ctx, sx + 8, sy, 1, TILE, "#5a381c");
+  const shift = (hash(seed, x, y) % 2) * 8;
+  rect(ctx, sx + shift, sy, 1, TILE, "#5a381c");
   px(ctx, sx + 3, sy + 2, "#c4894a");
-  px(ctx, sx + 12, sy + 6, "#c4894a");
+  px(ctx, sx + 12, sy + 7, "#c4894a");
 }
 
-function drawWall(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
+function drawWall(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number, timber: boolean): void {
   const n = hash(seed, x, y);
+  if (timber) {
+    for (let py = 0; py < TILE; py++) {
+      for (let px_ = 0; px_ < TILE; px_++) {
+        const beam = px_ < 2 || px_ > 13 || py < 2 || py > 13 || px_ === 8;
+        let color = beam ? "#6a4528" : "#c4a06a";
+        if (!beam && (px_ + py + n) % 6 === 0) color = "#d8b888";
+        if (beam && py % 5 === 0) color = "#4a301c";
+        px(ctx, sx + px_, sy + py, color);
+      }
+    }
+    return;
+  }
   for (let py = 0; py < TILE; py++) {
     for (let px_ = 0; px_ < TILE; px_++) {
       const row = Math.floor(py / 4);
@@ -163,7 +211,7 @@ function drawWall(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: n
       const local = (px_ + shift) % 6;
       let color = "#8d8678";
       if (py % 4 === 0 || local === 0) color = "#5c564c";
-      else if ((px_ + py + n) % 7 === 0) color = "#a39b8c";
+      else if ((px_ + py + n) % 7 === 0) color = "#b0a898";
       else if ((px_ * 3 + py + n) % 5 === 0) color = "#746e62";
       px(ctx, sx + px_, sy + py, color);
     }
@@ -172,35 +220,35 @@ function drawWall(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: n
 
 const DOOR = [
   "................",
-  "...##########...",
-  "..##dddddddd##..",
-  "..##dDddddDd##..",
-  "..##dddddddd##..",
-  "..##dd####dd##..",
-  "..##dddddddd##..",
-  "..##ddddkddd##..",
-  "..##dddddddd##..",
-  "..##dDddddDd##..",
-  "..##dddddddd##..",
-  "..##dddddddd##..",
-  "..##dddddddd##..",
   "..############..",
-  "................",
+  ".##dddddddddd##.",
+  ".##dDddddddDd##.",
+  ".##dddddddddd##.",
+  ".##ddd####ddd##.",
+  ".##dddddddddd##.",
+  ".##ddddddkddd##.",
+  ".##dddddddddd##.",
+  ".##dDddddddDd##.",
+  ".##dddddddddd##.",
+  ".##dddddddddd##.",
+  ".##############.",
+  "...ssssssssss...",
+  "..ssssssssssss..",
   "................",
 ];
 
 const WINDOW = [
   "................",
   "..############..",
-  "..#wwww#wwwww#..",
-  "..#wWWw#wWWww#..",
-  "..#wwww#wwwww#..",
+  "..#wwww##wwww#..",
+  "..#wWWw##wWWw#..",
+  "..#wwww##wwww#..",
   "..############..",
-  "..#wwww#wwwww#..",
-  "..#wwWw#wwWWw#..",
+  "..#wwww##wwww#..",
+  "..#wwWw##wwWw#..",
   "..############..",
   "..bbbbbbbbbbbb..",
-  "..bffb.bb.bffb..",
+  "..bfbfbbbbfbfb..",
   "...ff......ff...",
   "................",
   "................",
@@ -210,17 +258,36 @@ const WINDOW = [
 
 const BARREL = [
   "................",
-  "....######......",
-  "...#oooooo#.....",
-  "..#oOOooOOo#....",
-  "..#oooooooo#....",
-  "..#hhhhhhhh#....",
-  "..#oOOooOOo#....",
-  "..#oooooooo#....",
-  "..#hhhhhhhh#....",
-  "..#oOOooOOo#....",
-  "...#oooooo#.....",
-  "....######......",
+  "....########....",
+  "...#oooooooo#...",
+  "..#oOOooooOOo#..",
+  "..#oooooooooo#..",
+  "..#hhhhhhhhhh#..",
+  "..#oOOooooOOo#..",
+  "..#oooooooooo#..",
+  "..#hhhhhhhhhh#..",
+  "..#oOOooooOOo#..",
+  "...#oooooooo#...",
+  "....########....",
+  "................",
+  "................",
+  "................",
+  "................",
+];
+
+const CRATE = [
+  "................",
+  "..############..",
+  "..#nnnnnnnnnn#..",
+  "..#nNnnnnnnNn#..",
+  "..#nnnnnnnnnn#..",
+  "..#nnnn##nnnn#..",
+  "..#nnnnnnnnnn#..",
+  "..#nNnnnnnnNn#..",
+  "..#nnnnnnnnnn#..",
+  "..############..",
+  "................",
+  "................",
   "................",
   "................",
   "................",
@@ -251,6 +318,7 @@ const PAL = {
   d: "#7a4a28",
   D: "#9a6234",
   k: "#e0c070",
+  s: "#8a8174",
   w: "#6aa0c4",
   W: "#d7eef8",
   b: "#5a3a22",
@@ -258,13 +326,15 @@ const PAL = {
   o: "#8a5a30",
   O: "#b07a42",
   h: "#d8c48a",
+  n: "#8a5a32",
+  N: "#c4a060",
   p: "#8a5a32",
   P: "#5a3a22",
   r: "#6a4528",
 };
 
-function drawDoor(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number): void {
-  drawWall(ctx, sx, sy, seed, x, y);
+function drawDoor(ctx: CanvasRenderingContext2D, sx: number, sy: number, seed: number, x: number, y: number, timber: boolean): void {
+  drawWall(ctx, sx, sy, seed, x, y, timber);
   blit(ctx, sx, sy, DOOR, PAL);
 }
 
@@ -276,54 +346,95 @@ function drawBarrel(ctx: CanvasRenderingContext2D, sx: number, sy: number): void
   blit(ctx, sx, sy, BARREL, PAL);
 }
 
+function drawCrate(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
+  blit(ctx, sx, sy, CRATE, PAL);
+}
+
 function drawFence(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
   blit(ctx, sx, sy, FENCE_H, PAL);
 }
 
 function drawWell(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
+  rect(ctx, sx + 1, sy + 12, 14, 3, "rgba(20,16,10,0.28)");
   rect(ctx, sx + 3, sy + 7, 10, 7, "#6d675c");
-  rect(ctx, sx + 4, sy + 8, 8, 5, "#2a4a62");
-  px(ctx, sx + 6, sy + 9, "#7eb6cc");
+  rect(ctx, sx + 4, sy + 8, 8, 5, "#1e3c52");
+  px(ctx, sx + 6, sy + 9, "#8ec4d4");
+  px(ctx, sx + 8, sy + 10, "#4a7a90");
+  rect(ctx, sx + 2, sy + 6, 12, 2, "#8d8678");
   rect(ctx, sx + 3, sy + 2, 2, 6, "#6a4528");
   rect(ctx, sx + 11, sy + 2, 2, 6, "#6a4528");
   rect(ctx, sx + 2, sy + 1, 12, 2, "#8a5a32");
+  rect(ctx, sx + 7, sy + 3, 2, 3, "#c4a060");
   rect(ctx, sx + 2, sy + 13, 12, 1, "#4a453c");
 }
 
-function drawRoof(ctx: CanvasRenderingContext2D, house: House, camX: number, camY: number): void {
-  const x0 = house.x * TILE - camX - 4;
-  const y0 = house.y * TILE - camY - 10;
-  const w = house.w * TILE + 8;
-  const h = (house.h - 1) * TILE + 8;
-  const thatch = house.style % 2 === 0;
-  const base = thatch ? "#c9a24a" : house.style === 1 ? "#b85a3a" : "#8a6238";
-  const dark = thatch ? "#8a6828" : house.style === 1 ? "#7a3424" : "#5a3c22";
-  const light = thatch ? "#e6cc78" : house.style === 1 ? "#d47852" : "#b88850";
-  const edge = thatch ? "#6a4e1c" : "#3e2418";
-  rect(ctx, x0 + 3, y0 + h - 1, w, 4, "rgba(20,12,8,0.38)");
+type RoofPaint = { base: string; dark: string; light: string; edge: string; ridge: string };
+
+function roofPaint(style: number): RoofPaint {
+  if (style % 4 === 0) return { base: "#c9a24a", dark: "#8a6828", light: "#e6cc78", edge: "#6a4e1c", ridge: "#f0dca0" };
+  if (style % 4 === 1) return { base: "#b5523c", dark: "#7a3024", light: "#d4785c", edge: "#4a2018", ridge: "#e8a090" };
+  if (style % 4 === 2) return { base: "#8a6238", dark: "#5a3c22", light: "#b88850", edge: "#3e2418", ridge: "#d4b080" };
+  return { base: "#6d7380", dark: "#454b56", light: "#9aa3b0", edge: "#2c3138", ridge: "#c5ced8" };
+}
+
+function drawRoof(ctx: CanvasRenderingContext2D, house: House, camX: number, camY: number, tick: number): void {
+  const paint = roofPaint(house.style);
+  const thatch = house.style % 4 === 0;
+  const slate = house.style % 4 === 3;
+  const x0 = house.x * TILE - camX - 8;
+  const y0 = house.y * TILE - camY - 18;
+  const w = house.w * TILE + 16;
+  const south = (house.y + house.h - 1) * TILE - camY;
+  const h = Math.max(22, south - y0 - 2);
+  const ridge = Math.max(8, Math.floor(h * 0.28));
+  rect(ctx, x0 + 6, y0 + h - 1, w - 8, 6, "rgba(16,10,8,0.38)");
   for (let py = 0; py < h; py++) {
-    const inset = py < 8 ? 8 - py : 0;
+    const back = py < ridge;
+    const inset = back
+      ? Math.round(((ridge - py) / ridge) * 10)
+      : Math.round(((py - ridge) / Math.max(1, h - ridge)) * 2);
     for (let px_ = inset; px_ < w - inset; px_++) {
-      const border = px_ === inset || px_ === w - inset - 1 || py === 0 || py === h - 1;
-      const row = thatch ? py % 3 === 0 : py % 4 === 0;
-      const grain = thatch ? (px_ + py) % 4 === 0 : px_ % 5 === 0;
-      let color = base;
-      if (border) color = edge;
-      else if (row) color = dark;
-      else if (grain) color = light;
+      const border = px_ <= inset + 1 || px_ >= w - inset - 2 || py === 0 || py >= h - 2;
+      const n = hash(house.id + 17, px_, py);
+      let color = back ? paint.dark : paint.base;
+      if (!back && px_ < w * 0.46) color = paint.light;
+      if (!back && px_ > w * 0.72) color = paint.dark;
+      if (thatch) {
+        if ((px_ + py * 3) % 5 === 0) color = back ? paint.edge : paint.dark;
+        if (n % 7 === 0) color = paint.light;
+      } else if (slate) {
+        const row = Math.floor(Math.max(0, py - ridge) / 3);
+        const shift = row % 2 ? 2 : 0;
+        if (!back && (px_ + shift) % 4 === 0) color = paint.edge;
+        else if (!back && (py - ridge) % 3 === 2) color = paint.dark;
+      } else {
+        const row = Math.floor(Math.max(0, py - ridge) / 4);
+        const shift = row % 2 ? 3 : 0;
+        if (!back && (py - ridge) % 4 === 3) color = paint.dark;
+        else if (!back && (px_ + shift) % 6 === 0) color = paint.edge;
+        else if (!back && (px_ + shift) % 6 === 2) color = paint.light;
+      }
+      if (border) color = paint.edge;
+      if (py === ridge || py === ridge + 1) color = paint.ridge;
       px(ctx, x0 + px_, y0 + py, color);
     }
   }
   if (thatch) {
-    for (let px_ = 2; px_ < w - 2; px_ += 2) {
-      const hang = 1 + ((px_ + house.id) % 3);
-      rect(ctx, x0 + px_, y0 + h - 1, 1, hang, px_ % 4 === 0 ? light : dark);
+    for (let px_ = 4; px_ < w - 4; px_ += 2) {
+      const hang = 2 + ((px_ + house.id * 3) % 4);
+      rect(ctx, x0 + px_, y0 + h - 2, 1, hang, px_ % 4 === 0 ? paint.light : paint.dark);
     }
   }
-  rect(ctx, x0 + Math.floor(w / 2) - 1, y0 + 1, 2, h - 2, edge);
-  rect(ctx, x0 + w - 13, y0 + 2, 5, 10, "#6d675c");
-  rect(ctx, x0 + w - 14, y0 + 1, 7, 2, "#3e3830");
-  px(ctx, x0 + w - 11, y0 + 5, "#c4b8a4");
+  const cx = x0 + w - 18;
+  const cy = y0 + ridge - 2;
+  rect(ctx, cx, cy, 6, 11, "#6d675c");
+  rect(ctx, cx - 1, cy - 1, 8, 2, "#3e3830");
+  px(ctx, cx + 2, cy + 3, "#c4b8a4");
+  px(ctx, cx + 4, cy + 7, "#8d8678");
+  const puff = (tick >> 3) % 7;
+  px(ctx, cx + 2, cy - 3 - puff, "rgba(226,226,220,0.75)");
+  px(ctx, cx + 4, cy - 6 - puff, "rgba(206,206,200,0.5)");
+  px(ctx, cx + 1, cy - 8 - puff, "rgba(190,190,186,0.28)");
 }
 
 function drawInterior(ctx: CanvasRenderingContext2D, house: House, camX: number, camY: number): void {
@@ -346,86 +457,8 @@ function drawInterior(ctx: CanvasRenderingContext2D, house: House, camX: number,
   }
 }
 
-const OAK = [
-  "................",
-  ".....ggGGgg.....",
-  "...ggGggggGGg...",
-  "..gGgghhggggGg..",
-  ".gGgghgggggggGg.",
-  ".ggggggGGgggggg.",
-  "..gGggggggggGg..",
-  "...ggGggggGgg...",
-  ".....ggTTgg.....",
-  "......tTTt......",
-  "......tTTt......",
-  "......tTTt......",
-  ".....ttTTtt.....",
-  "................",
-];
-
-const PINE = [
-  ".......G........",
-  "......gGg.......",
-  ".....ggGgg......",
-  "....gGgggGg.....",
-  ".....ggGgg......",
-  "....gGgggGg.....",
-  "...ggGggggGgg...",
-  "....gGgggGg.....",
-  "...gGgggggGg....",
-  "..ggGggggggGgg..",
-  "......tTt.......",
-  "......tTt.......",
-  ".....ttTtt......",
-  "................",
-];
-
-const BIRCH = [
-  "................",
-  ".....yyyyyy.....",
-  "...yyYYyyyyYy...",
-  "..yYyyyyyyyyYy..",
-  "...yyyyYYyyyy...",
-  ".....yyTyy......",
-  "......T.T.......",
-  "......TTT.......",
-  "......T.T.......",
-  "......TTT.......",
-  "......T.T.......",
-  ".....TT.TT......",
-  "................",
-  "................",
-];
-
-const WILLOW = [
-  "................",
-  "....gggggggg....",
-  "...gGggggggGg...",
-  "..gGgghhhhggGg..",
-  ".g.gGggggggGg.g.",
-  ".g..gGggggGg..g.",
-  ".G...ggTTgg...G.",
-  ".g....tTTt....g.",
-  ".G....tTTt....G.",
-  ".g....tTTt....g.",
-  "......tTTt......",
-  ".....ttTTtt.....",
-  "................",
-  "................",
-];
-
-const TREE_PAL = {
-  g: "#2f8a38",
-  G: "#1d5a28",
-  h: "#6dcc62",
-  t: "#6a4528",
-  T: "#3e2818",
-  y: "#8fbf4a",
-  Y: "#d4ee78",
-};
-
-function tileVisible(explored: Uint8Array, camX: number, camY: number, px: number, py: number): boolean {
-  const tx = Math.floor((px + camX) / TILE);
+function tileVisible(explored: Uint8Array, camX: number, camY: number, px_: number, py: number): boolean {
+  const tx = Math.floor((px_ + camX) / TILE);
   const ty = Math.floor((py + camY) / TILE);
   return isExplored(explored, tx, ty);
 }
@@ -473,19 +506,21 @@ function canopyBlob(
   light: string,
   seed: number,
 ): void {
-  for (let y = -ry; y <= ry; y++) {
-    for (let x = -rx; x <= rx; x++) {
+  for (let y = -ry - 1; y <= ry + 1; y++) {
+    for (let x = -rx - 1; x <= rx + 1; x++) {
       const nx = x / rx;
       const ny = y / ry;
+      const wobble = ((hash(seed, cx + x, cy + y) % 7) - 3) * 0.035;
       const edge = nx * nx + ny * ny;
-      if (edge > 1) continue;
+      if (edge > 1 + wobble) continue;
       const n = hash(seed, cx + x, cy + y);
       let color = mid;
-      if (edge > 0.72) color = dark;
-      else if (ny > 0.35) color = dark;
-      else if (ny < -0.25 && nx < 0.15 && n % 3 !== 0) color = light;
-      else if (n % 6 === 0) color = dark;
-      else if (n % 8 === 0) color = light;
+      if (edge > 0.78) color = dark;
+      else if (ny > 0.28) color = n % 3 === 0 ? dark : mid;
+      else if (ny < -0.2 && nx < 0.2) color = light;
+      else if (n % 5 === 0) color = dark;
+      else if (n % 7 === 0) color = light;
+      if (n % 11 === 0 && edge < 0.7) color = light;
       plotClipped(ctx, explored, camX, camY, cx + x, cy + y, color);
     }
   }
@@ -505,34 +540,37 @@ function drawTreeCanopy(
 ): void {
   const sway = ((tick >> 4) + seed) % 3 - 1;
   const cx = sx + 8 + sway;
-  const s = compact ? 0.62 : 1;
-  const r = (n: number) => Math.max(4, Math.round(n * s));
+  const s = compact ? 0.7 : 1;
+  const r = (n: number) => Math.max(5, Math.round(n * s));
   if (kind === 1) {
-    canopyBlob(ctx, explored, camX, camY, cx, sy - r(20), r(12), r(9), "#1a4a24", "#2f7a38", "#5aaa52", seed);
-    canopyBlob(ctx, explored, camX, camY, cx, sy - r(11), r(16), r(10), "#184820", "#2a7034", "#4e9a48", seed + 3);
-    canopyBlob(ctx, explored, camX, camY, cx, sy - r(2), r(20), r(11), "#143c1c", "#266830", "#468c42", seed + 7);
+    canopyBlob(ctx, explored, camX, camY, cx, sy - r(28), r(11), r(8), "#163e20", "#2a6e34", "#5aaa52", seed);
+    canopyBlob(ctx, explored, camX, camY, cx, sy - r(18), r(16), r(9), "#143818", "#266830", "#4e9a48", seed + 3);
+    canopyBlob(ctx, explored, camX, camY, cx, sy - r(8), r(22), r(10), "#102e16", "#215c2c", "#468c42", seed + 7);
+    canopyBlob(ctx, explored, camX, camY, cx, sy - r(1), r(24), r(8), "#0e2814", "#1d5228", "#3d7a3c", seed + 11);
     return;
   }
   if (kind === 2) {
-    canopyBlob(ctx, explored, camX, camY, cx - r(6), sy - r(16), r(13), r(11), "#6a9a38", "#b5d45a", "#e4f08a", seed);
-    canopyBlob(ctx, explored, camX, camY, cx + r(8), sy - r(14), r(12), r(10), "#5e8e32", "#a8cc52", "#d8ea78", seed + 2);
-    canopyBlob(ctx, explored, camX, camY, cx, sy - r(24), r(11), r(9), "#78a840", "#c4de68", "#f0f6a4", seed + 5);
+    canopyBlob(ctx, explored, camX, camY, cx - r(8), sy - r(20), r(14), r(12), "#6a9a38", "#c4de68", "#f0f6a4", seed);
+    canopyBlob(ctx, explored, camX, camY, cx + r(10), sy - r(18), r(13), r(11), "#5e8e32", "#b5d45a", "#e4f08a", seed + 2);
+    canopyBlob(ctx, explored, camX, camY, cx, sy - r(30), r(12), r(10), "#78a840", "#d4ea78", "#f7fbc0", seed + 5);
     return;
   }
   if (kind === 3) {
-    canopyBlob(ctx, explored, camX, camY, cx, sy - r(16), r(24), r(13), "#1f5a30", "#3d8a42", "#6cbc62", seed);
-    const reach = r(20);
-    for (let i = -reach; i <= reach; i += 3) {
-      const hang = 6 + (hash(seed, i, 2) % 8);
+    canopyBlob(ctx, explored, camX, camY, cx, sy - r(20), r(26), r(14), "#1f5a30", "#3d8a42", "#6cbc62", seed);
+    const reach = r(22);
+    for (let i = -reach; i <= reach; i += 2) {
+      const hang = 8 + (hash(seed, i, 2) % 10);
       for (let y = 0; y < hang; y++) {
-        plotClipped(ctx, explored, camX, camY, cx + i, sy - 8 + y, y % 2 ? "#2f7a38" : "#245e30");
+        const col = y % 3 === 0 ? "#6cbc62" : y % 2 ? "#2f7a38" : "#245e30";
+        plotClipped(ctx, explored, camX, camY, cx + i + (y % 2), sy - 10 + y, col);
       }
     }
     return;
   }
-  canopyBlob(ctx, explored, camX, camY, cx - r(9), sy - r(13), r(16), r(12), "#1d5a28", "#2f8a38", "#6dcc62", seed);
-  canopyBlob(ctx, explored, camX, camY, cx + r(10), sy - r(12), r(15), r(11), "#1a5224", "#348e3c", "#62c058", seed + 4);
-  canopyBlob(ctx, explored, camX, camY, cx, sy - r(22), r(17), r(12), "#174820", "#2a7a34", "#78d46c", seed + 8);
+  canopyBlob(ctx, explored, camX, camY, cx - r(12), sy - r(16), r(18), r(13), "#1d5a28", "#2f8a38", "#6dcc62", seed);
+  canopyBlob(ctx, explored, camX, camY, cx + r(13), sy - r(14), r(17), r(12), "#1a5224", "#348e3c", "#62c058", seed + 4);
+  canopyBlob(ctx, explored, camX, camY, cx, sy - r(28), r(18), r(13), "#174820", "#2a7a34", "#78d46c", seed + 8);
+  canopyBlob(ctx, explored, camX, camY, cx - r(2), sy - r(20), r(12), r(9), "#246830", "#3d9a44", "#8ee07a", seed + 12);
 }
 
 function drawTreeTrunk(
@@ -544,21 +582,25 @@ function drawTreeTrunk(
   camX: number,
   camY: number,
 ): void {
-  const bark = kind === 2 ? "#efe6d6" : "#7a5230";
-  const shade = kind === 2 ? "#c4b49e" : "#3e2818";
+  const bark = kind === 2 ? "#efe6d6" : "#6e4a2c";
+  const shade = kind === 2 ? "#c4b49e" : "#3a2414";
   const light = kind === 2 ? "#fffaf0" : "#a87440";
-  fillClipped(ctx, explored, camX, camY, sx - 1, sy + 12, 18, 4, "rgba(16, 28, 12, 0.32)");
-  fillClipped(ctx, explored, camX, camY, sx + 5, sy - 2, 6, 16, bark);
-  fillClipped(ctx, explored, camX, camY, sx + 5, sy - 2, 2, 16, shade);
-  fillClipped(ctx, explored, camX, camY, sx + 9, sy, 1, 12, light);
-  fillClipped(ctx, explored, camX, camY, sx + 2, sy + 12, 4, 2, shade);
-  fillClipped(ctx, explored, camX, camY, sx + 10, sy + 12, 4, 2, shade);
+  fillClipped(ctx, explored, camX, camY, sx - 4, sy + 12, 24, 5, "rgba(16, 28, 12, 0.28)");
+  fillClipped(ctx, explored, camX, camY, sx + 4, sy - 8, 8, 22, bark);
+  fillClipped(ctx, explored, camX, camY, sx + 4, sy - 8, 2, 22, shade);
+  fillClipped(ctx, explored, camX, camY, sx + 10, sy - 4, 1, 16, light);
+  fillClipped(ctx, explored, camX, camY, sx + 1, sy + 12, 5, 3, shade);
+  fillClipped(ctx, explored, camX, camY, sx + 10, sy + 12, 5, 3, shade);
+  fillClipped(ctx, explored, camX, camY, sx + 6, sy + 13, 4, 2, bark);
   if (kind === 2) {
-    plotClipped(ctx, explored, camX, camY, sx + 8, sy + 3, "#3a342c");
-    plotClipped(ctx, explored, camX, camY, sx + 7, sy + 8, "#3a342c");
+    plotClipped(ctx, explored, camX, camY, sx + 8, sy + 1, "#3a342c");
+    plotClipped(ctx, explored, camX, camY, sx + 7, sy + 6, "#3a342c");
+    plotClipped(ctx, explored, camX, camY, sx + 9, sy + 10, "#3a342c");
   } else {
-    plotClipped(ctx, explored, camX, camY, sx + 7, sy + 4, shade);
-    plotClipped(ctx, explored, camX, camY, sx + 8, sy + 9, shade);
+    plotClipped(ctx, explored, camX, camY, sx + 7, sy + 2, shade);
+    plotClipped(ctx, explored, camX, camY, sx + 8, sy + 8, shade);
+    plotClipped(ctx, explored, camX, camY, sx + 2, sy - 2, shade);
+    plotClipped(ctx, explored, camX, camY, sx + 12, sy - 1, bark);
   }
 }
 
@@ -574,24 +616,40 @@ function drawProp(
   const tile = tileAt(world, x, y);
   if (tile === 5 || tile === 6 || tile === 7 || tile === 8 || tile === 9) return;
   const n = hash(world.seed, x, y);
-  if (n % 11 === 0) {
-    rect(ctx, sx + 3, sy + 10, 5, 3, "#6d675c");
-    rect(ctx, sx + 4, sy + 9, 3, 2, "#8d8678");
-    px(ctx, sx + 5, sy + 10, "#c4b8a4");
-  } else if (n % 13 === 0) {
-    rect(ctx, sx + 9, sy + 8, 4, 5, "#6a4528");
-    rect(ctx, sx + 9, sy + 8, 4, 1, "#c4a060");
-    px(ctx, sx + 11, sy + 10, "#3e2818");
-  } else if (n % 17 === 0 && tile !== 1) {
-    rect(ctx, sx + 6, sy + 7, 5, 4, "#3d7a38");
-    rect(ctx, sx + 7, sy + 6, 3, 2, "#6aaa52");
-    rect(ctx, sx + 8, sy + 11, 1, 3, "#5a3a22");
+  if (n % 9 === 0) {
+    rect(ctx, sx + 2, sy + 10, 7, 4, "#6d675c");
+    rect(ctx, sx + 3, sy + 8, 5, 3, "#8d8678");
+    px(ctx, sx + 4, sy + 9, "#d0c8ba");
+    px(ctx, sx + 7, sy + 11, "#4a453c");
+  } else if (n % 11 === 0) {
+    rect(ctx, sx + 9, sy + 8, 5, 6, "#6a4528");
+    rect(ctx, sx + 9, sy + 8, 5, 1, "#c4a060");
+    px(ctx, sx + 11, sy + 11, "#3e2818");
+  } else if (n % 13 === 0 && tile !== 1) {
+    rect(ctx, sx + 5, sy + 8, 7, 5, "#2f6a34");
+    rect(ctx, sx + 6, sy + 6, 5, 3, "#4f9a48");
+    px(ctx, sx + 8, sy + 5, "#78c468");
+    rect(ctx, sx + 8, sy + 12, 1, 3, "#5a3a22");
+  } else if (n % 15 === 0) {
+    px(ctx, sx + 4, sy + 12, "#c45040");
+    px(ctx, sx + 5, sy + 11, "#f0e2b0");
+    px(ctx, sx + 6, sy + 12, "#8a3028");
+    rect(ctx, sx + 5, sy + 13, 1, 2, "#efe6d0");
+  } else if (n % 17 === 0 && tile === 1) {
+    rect(ctx, sx + 3, sy + 11, 10, 2, "#5a3a22");
+    rect(ctx, sx + 4, sy + 10, 8, 1, "#8a5a32");
+    px(ctx, sx + 6, sy + 10, "#3d7a38");
   }
-  const shore = tileAt(world, x + 1, y) === 5 || tileAt(world, x - 1, y) === 5 || tileAt(world, x, y + 1) === 5 || tileAt(world, x, y - 1) === 5;
+  const shore =
+    tileAt(world, x + 1, y) === 5 ||
+    tileAt(world, x - 1, y) === 5 ||
+    tileAt(world, x, y + 1) === 5 ||
+    tileAt(world, x, y - 1) === 5;
   if (shore && isExplored(explored, x, y)) {
     px(ctx, sx + 2, sy + 12, "#d8c48a");
-    rect(ctx, sx + 12, sy + 8, 1, 6, "#3d6a38");
-    px(ctx, sx + 12, sy + 7, "#8fbf4a");
+    rect(ctx, sx + 12, sy + 7, 1, 7, "#3d6a38");
+    px(ctx, sx + 12, sy + 6, "#8fbf4a");
+    px(ctx, sx + 13, sy + 8, "#6aaa52");
   }
 }
 
@@ -606,35 +664,37 @@ function drawDock(
 ): void {
   if (tileAt(world, x, y) !== 5 || !isExplored(explored, x, y)) return;
   const land = tileAt(world, x, y - 1) !== 5 && isExplored(explored, x, y - 1);
-  if (!land || hash(world.seed, x, y) % 9 !== 0) return;
-  rect(ctx, sx + 2, sy + 1, 12, 10, "#8a5a32");
-  rect(ctx, sx + 2, sy + 1, 12, 1, "#c4a060");
-  rect(ctx, sx + 2, sy + 5, 12, 1, "#5a3a22");
-  rect(ctx, sx + 2, sy + 9, 12, 1, "#5a3a22");
-  rect(ctx, sx + 3, sy + 10, 2, 4, "#5a3a22");
-  rect(ctx, sx + 11, sy + 10, 2, 4, "#5a3a22");
+  if (!land || hash(world.seed, x, y) % 7 !== 0) return;
+  rect(ctx, sx + 1, sy, 14, 12, "#8a5a32");
+  rect(ctx, sx + 1, sy, 14, 1, "#c4a060");
+  rect(ctx, sx + 1, sy + 4, 14, 1, "#5a3a22");
+  rect(ctx, sx + 1, sy + 8, 14, 1, "#5a3a22");
+  rect(ctx, sx + 2, sy + 11, 2, 5, "#5a3a22");
+  rect(ctx, sx + 12, sy + 11, 2, 5, "#5a3a22");
+  px(ctx, sx + 7, sy + 2, "#d8c48a");
 }
 
 const HERO = [
   "................",
-  ".....hhhhhh.....",
-  "....hhHHHHhh....",
-  "....hssssssh....",
-  "....hseseesh....",
-  "....hssssssh....",
-  ".....sSSSSs.....",
-  "....rrBBBBrr....",
-  "...r.BBBBB.r....",
-  ".....BBBBBB.....",
-  ".....BBccBB.w...",
-  ".....BB..BB.W...",
-  ".....bb..bb.w...",
-  ".....bb..bb.....",
-  "....bbb..bbb....",
-  "................",
+  ".....kkkkkk.....",
+  "....khHHHHhk....",
+  "....khsssshk....",
+  "....kseseesk....",
+  "....khsssshk....",
+  ".....kSSSSk.....",
+  "....krBBBBrk....",
+  "...kr.BBB.rk....",
+  "....kBBBBBBk....",
+  "....kBBccBBk.w..",
+  "....kBB..BBk.W..",
+  "....kbb..bbk.w..",
+  "....kbb..bbk....",
+  "...kbbb..bbbk...",
+  "....kk....kk....",
 ];
 
 const HERO_PAL = {
+  k: "#1a120c",
   h: "#3a2418",
   H: "#5a3824",
   s: "#f0d2b0",
@@ -649,28 +709,59 @@ const HERO_PAL = {
 };
 
 function drawHero(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  rect(ctx, x + 3, y + 13, 10, 3, "rgba(16,12,8,0.28)");
   blit(ctx, x, y - 2, HERO, HERO_PAL);
 }
 
-function drawMonster(ctx: CanvasRenderingContext2D, x: number, y: number, elite: boolean, magic: boolean): void {
-  if (magic) {
-    rect(ctx, x + 4, y, 8, 7, "#5a4880");
-    rect(ctx, x + 5, y + 7, 6, 7, "#3a3058");
-    px(ctx, x + 6, y + 2, "#f0e2b0");
-    px(ctx, x + 9, y + 2, "#f0e2b0");
+function drawMonster(ctx: CanvasRenderingContext2D, x: number, y: number, elite: boolean, magic: boolean, name: string): void {
+  rect(ctx, x + 2, y + 13, 12, 3, "rgba(16,12,8,0.28)");
+  const label = name.toLowerCase();
+  if (magic || label.includes("spirit") || label.includes("wraith")) {
+    rect(ctx, x + 5, y + 1, 7, 6, "#6a58a0");
+    rect(ctx, x + 4, y + 6, 9, 8, "#3a3058");
+    px(ctx, x + 6, y + 3, "#f0e2b0");
+    px(ctx, x + 9, y + 3, "#f0e2b0");
+    px(ctx, x + 7, y + 5, "#c8b0e8");
+    rect(ctx, x + 3, y + 8, 2, 5, "#2a2440");
+    rect(ctx, x + 12, y + 8, 2, 5, "#2a2440");
     return;
   }
-  const body = elite ? "#8a4034" : "#3f6a38";
-  rect(ctx, x + 2, y + 6, 10, 6, body);
-  rect(ctx, x + 9, y + 3, 5, 5, body);
+  if (label.includes("slime")) {
+    rect(ctx, x + 3, y + 7, 11, 7, "#3f9a58");
+    rect(ctx, x + 4, y + 5, 9, 4, "#62c478");
+    px(ctx, x + 6, y + 8, "#f4e6b8");
+    px(ctx, x + 10, y + 8, "#f4e6b8");
+    px(ctx, x + 7, y + 6, "#d8f0c8");
+    return;
+  }
+  if (label.includes("spider")) {
+    rect(ctx, x + 5, y + 6, 7, 6, "#3a3028");
+    px(ctx, x + 7, y + 8, "#f0e2b0");
+    px(ctx, x + 10, y + 8, "#f0e2b0");
+    rect(ctx, x + 1, y + 7, 4, 1, "#2a2218");
+    rect(ctx, x + 12, y + 7, 4, 1, "#2a2218");
+    rect(ctx, x + 2, y + 10, 3, 1, "#2a2218");
+    rect(ctx, x + 12, y + 10, 3, 1, "#2a2218");
+    return;
+  }
+  const body = elite ? "#8a4034" : label.includes("wolf") || label.includes("bear") ? "#6a5340" : "#3f6a38";
+  const head = elite ? "#a85848" : "#527848";
+  rect(ctx, x + 2, y + 7, 10, 6, body);
+  rect(ctx, x + 9, y + 3, 6, 5, head);
   px(ctx, x + 12, y + 5, "#f4e6b8");
-  rect(ctx, x + 3, y + 12, 2, 2, "#1a120c");
-  rect(ctx, x + 8, y + 12, 2, 2, "#1a120c");
+  px(ctx, x + 13, y + 4, "#1a120c");
+  rect(ctx, x + 3, y + 12, 2, 3, "#1a120c");
+  rect(ctx, x + 8, y + 12, 2, 3, "#1a120c");
+  if (label.includes("wolf")) {
+    px(ctx, x + 10, y + 2, head);
+    px(ctx, x + 14, y + 3, head);
+  }
+  if (elite) rect(ctx, x + 1, y + 6, 3, 4, "#c4a060");
 }
 
 function groundTone(tile: number): string {
   if (tile === 5) return "#2a6a8c";
-  if (tile === 6) return "#846038";
+  if (tile === 6) return "#b3aa9c";
   if (tile === 3) return "#d2b56a";
   if (tile === 4) return "#e7e4dc";
   if (tile === 2) return "#4a5c38";
@@ -712,28 +803,23 @@ function blendGroundEdges(
     if (other === here) continue;
     const tone = groundTone(other);
     for (let i = 0; i < TILE; i++) {
-      const jag = 1 + (hash(world.seed + 3, x + i, y + dx - dy) % 3);
+      const jag = 2 + (hash(world.seed + 3, x * TILE + i, y + dx - dy) % 4);
       for (let d = 0; d < jag; d++) {
-        if (hash(world.seed, x + i + d, y + dx) % 7 === 0) continue;
+        if (hash(world.seed, x * TILE + i + d, y * 3 + dx) % 6 === 0) continue;
         const px_ = dx === 0 ? sx + i : sx + ex - dx * d;
         const py_ = dy === 0 ? sy + i : sy + ey - dy * d;
         px(ctx, px_, py_, tone);
       }
     }
     if (here !== 5 && other === 5) {
-      for (let i = 1; i < TILE; i += 3) {
-        const px_ = dx === 0 ? sx + i : sx + ex;
-        const py_ = dy === 0 ? sy + i : sy + ey;
-        px(ctx, px_, py_, "#d7efe4");
+      for (let i = 0; i < TILE; i++) {
+        const jag = 2 + (hash(world.seed, x + i, y + 9) % 3);
+        for (let d = 0; d < jag; d++) {
+          const px_ = dx === 0 ? sx + i : sx + ex - dx * d;
+          const py_ = dy === 0 ? sy + i : sy + ey - dy * d;
+          px(ctx, px_, py_, d === 0 ? "#e7f6f2" : "#d2c48a");
+        }
       }
-    }
-  }
-  if (here === 0 || here === 1 || here === 10) {
-    const n = hash(world.seed, x, y);
-    if (n % 4 === 0) {
-      px(ctx, sx + (n % 12), sy + 15, "#3f7a32");
-      px(ctx, sx + (n % 12) + 1, sy + 14, "#6aaa42");
-      px(ctx, sx + ((n >> 3) % 12), sy - 1, "#4e8a38");
     }
   }
 }
@@ -748,16 +834,42 @@ function drawGround(
   y: number,
   tick: number,
 ): void {
-  if (tile === 5) drawWater(ctx, sx, sy, tick, x, y);
+  if (tile === 5) drawWater(ctx, sx, sy, tick, world.seed, x, y);
   else if (tile === 6) drawCobble(ctx, sx, sy, world.seed, x, y);
   else if (tile === 3) drawSand(ctx, sx, sy, world.seed, x, y);
   else if (tile === 4) drawSnow(ctx, sx, sy, world.seed, x, y);
   else if (tile === 2) drawSwamp(ctx, sx, sy, world.seed, x, y);
-  else if (tile === 8 || tile === 9) drawFloor(ctx, sx, sy);
+  else if (tile === 8 || tile === 9) drawFloor(ctx, sx, sy, world.seed, x, y);
   else if (tile === 7) drawGrass(ctx, sx, sy, world.seed, x, y, "#3d6a30", "#5f9440", "#7cb356");
   else if (tile === 1) drawGrass(ctx, sx, sy, world.seed, x, y, "#2a4e2c", "#3d6e38", "#528a48");
-  else if (tile === 10) drawGrass(ctx, sx, sy, world.seed, x, y, "#4e8a34", "#6aaa42", "#86c45a");
-  else drawGrass(ctx, sx, sy, world.seed, x, y, "#457a32", "#62a03e", "#7cbc52");
+  else if (tile === 10) drawGrass(ctx, sx, sy, world.seed, x, y, "#4a8034", "#679c40", "#86c45a");
+  else drawGrass(ctx, sx, sy, world.seed, x, y, "#3f7230", "#5c9840", "#78b850");
+}
+
+function houseTimber(house: House): boolean {
+  return house.style % 2 === 1;
+}
+
+function drawHouseFront(
+  ctx: CanvasRenderingContext2D,
+  sim: Sim,
+  house: House,
+  camX: number,
+  camY: number,
+): void {
+  const south = house.y + house.h - 1;
+  const timber = houseTimber(house);
+  for (let x = house.x; x < house.x + house.w; x++) {
+    if (!isExplored(sim.explored, x, south)) continue;
+    const sx = x * TILE - camX;
+    const sy = south * TILE - camY;
+    if (tileAt(sim.world, x, south) === 9) drawDoor(ctx, sx, sy, sim.world.seed, x, south, timber);
+    else {
+      drawWall(ctx, sx, sy, sim.world.seed, x, south, timber);
+      if (x === house.x + 1 || x === house.x + house.w - 2) drawWindow(ctx, sx, sy);
+    }
+  }
+  drawRoof(ctx, house, camX, camY, sim.tick);
 }
 
 export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number, viewH: number): void {
@@ -805,30 +917,39 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
       const sx = x * TILE - camX;
       const sy = y * TILE - camY;
       const tile = tileAt(sim.world, x, y);
-      if (tile === 7) {
-        drawWall(ctx, sx, sy, sim.world.seed, x, y);
-        const house = houseAt(sim.world, x, y);
-        if (house && (heroInside && inside?.id === house.id) && y === house.y + house.h - 1 && x !== house.doorX && (x === house.x + 1 || x === house.x + house.w - 2)) {
-          drawWindow(ctx, sx, sy);
-        }
-      } else if (tile === 9 && heroInside) {
-        drawDoor(ctx, sx, sy, sim.world.seed, x, y);
+      const house = houseAt(sim.world, x, y);
+      const timber = house ? houseTimber(house) : false;
+      if (tile === 7 && !(house && y === house.y + house.h - 1)) {
+        drawWall(ctx, sx, sy, sim.world.seed, x, y, timber);
+      } else if (tile === 9 && heroInside && !(house && y === house.y + house.h - 1)) {
+        drawDoor(ctx, sx, sy, sim.world.seed, x, y, timber);
       }
       if (tile === 10 && (y === 46 || y === 49) && x !== 48 && x > 40 && x < 56) drawFence(ctx, sx, sy);
       if (tile === 6 && (x === 43 || x === 53) && (y === 45 || y === 50)) drawBarrel(ctx, sx, sy);
+      if (tile === 6 && (x === 45 || x === 51) && y === 48) drawCrate(ctx, sx, sy);
       if (x === 48 && y === 47) drawWell(ctx, sx, sy);
     }
   }
 
-  const treeX0 = x0 - 2;
-  const treeY0 = y0 - 3;
-  const treeX1 = x1 + 2;
-  const treeY1 = y1 + 2;
+  const treeX0 = x0 - 3;
+  const treeY0 = y0 - 4;
+  const treeX1 = x1 + 3;
+  const treeY1 = y1 + 3;
+
+  type Piece = { depth: number; draw: () => void };
+  const pieces: Piece[] = [];
+
   for (let y = treeY0; y <= treeY1; y++) {
     for (let x = treeX0; x <= treeX1; x++) {
       if (!hasTree(sim.world, x, y)) continue;
       if (!isExplored(sim.explored, x, y)) continue;
-      drawTreeTrunk(ctx, treeKind(sim.world.seed, x, y), x * TILE - camX, y * TILE - camY, sim.explored, camX, camY);
+      const kind = treeKind(sim.world.seed, x, y);
+      const sx = x * TILE - camX;
+      const sy = y * TILE - camY;
+      pieces.push({
+        depth: y + 0.2,
+        draw: () => drawTreeTrunk(ctx, kind, sx, sy, sim.explored, camX, camY),
+      });
     }
   }
 
@@ -836,30 +957,35 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
     if (heroInside && inside?.id === house.id) continue;
     const hx = house.x * TILE - camX;
     const hy = house.y * TILE - camY;
-    if (hx > worldViewW + 20 || hy > worldViewH + 24 || hx + house.w * TILE < -20 || hy + house.h * TILE < -28) continue;
+    if (hx > worldViewW + 24 || hy > worldViewH + 28 || hx + house.w * TILE < -24 || hy + house.h * TILE < -32) continue;
     const south = house.y + house.h - 1;
-    for (let x = house.x; x < house.x + house.w; x++) {
-      if (!isExplored(sim.explored, x, south)) continue;
-      const sx = x * TILE - camX;
-      const sy = south * TILE - camY;
-      if (tileAt(sim.world, x, south) === 9) drawDoor(ctx, sx, sy, sim.world.seed, x, south);
-      else {
-        drawWall(ctx, sx, sy, sim.world.seed, x, south);
-        if (x === house.x + 1 || x === house.x + house.w - 2) drawWindow(ctx, sx, sy);
-      }
-    }
-    drawRoof(ctx, house, camX, camY);
+    pieces.push({
+      depth: south + 0.45,
+      draw: () => drawHouseFront(ctx, sim, house, camX, camY),
+    });
   }
 
   for (const actor of sim.monsters) {
     if (!actor.alive || !isExplored(sim.explored, actor.x, actor.y)) continue;
+    if (inVillage(sim.world, actor.x, actor.y) || houseAt(sim.world, actor.x, actor.y)) continue;
     const sx = actor.x * TILE - camX;
     const sy = actor.y * TILE - camY;
     if (sx < -TILE || sy < -TILE || sx > worldViewW + TILE || sy > worldViewH + TILE) continue;
     const def = getCatalog().monsterById.get(actor.defId);
-    drawMonster(ctx, sx, sy, Boolean(def?.elite), Boolean(def?.magic));
+    pieces.push({
+      depth: actor.y + 0.3,
+      draw: () => drawMonster(ctx, sx, sy, Boolean(def?.elite), Boolean(def?.magic), def?.name ?? ""),
+    });
   }
-  drawHero(ctx, hero.x * TILE - camX, hero.y * TILE - camY);
+
+  pieces.push({
+    depth: hero.y + 0.3,
+    draw: () => drawHero(ctx, hero.x * TILE - camX, hero.y * TILE - camY),
+  });
+
+  pieces.sort((a, b) => a.depth - b.depth);
+  for (const piece of pieces) piece.draw();
+
   for (let y = treeY0; y <= treeY1; y++) {
     for (let x = treeX0; x <= treeX1; x++) {
       if (!hasTree(sim.world, x, y)) continue;
@@ -903,6 +1029,7 @@ export function drawMinimap(
   ctx.fillStyle = "#f0e2b0";
   for (const actor of monsters) {
     if (!actor.alive || !isExplored(explored, actor.x, actor.y)) continue;
+    if (inVillage(world, actor.x, actor.y) || houseAt(world, actor.x, actor.y)) continue;
     ctx.fillRect(actor.x * scale, actor.y * scale, 1, 1);
   }
   rect(ctx, hx * scale - 1, hy * scale - 1, 3, 3, "#d04040");

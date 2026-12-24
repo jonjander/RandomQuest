@@ -22,7 +22,9 @@ import {
   biomeAt,
   findNearestWalkable,
   generateWorld,
+  houseAt,
   inBounds,
+  inVillage,
   isInsideHouse,
   stepToward,
   villageDistance,
@@ -132,10 +134,10 @@ function spawnMonsters(seed: number, world: WorldMap): MonsterActor[] {
     const y = nearRing
       ? 48 + Math.floor(rng() * 25) - 12
       : 2 + Math.floor(rng() * (MAP_SIZE - 4));
-    if (!walkable(world, x, y)) continue;
+    if (!walkable(world, x, y) || inVillage(world, x, y)) continue;
     const dist = villageDistance(x, y);
-    if (dist < 8) continue;
-    if (nearRing && dist > 16) continue;
+    if (dist < 18) continue;
+    if (nearRing && dist > 26) continue;
     const biome = biomeAt(world, x, y);
     const levelHint = nearRing ? 1 + (placed % 3) : Math.max(2, Math.min(48, Math.floor(dist / 3) + 1));
     const pool = catalog.monsters.filter(
@@ -158,6 +160,31 @@ function spawnMonsters(seed: number, world: WorldMap): MonsterActor[] {
   return actors;
 }
 
+function monsterGround(world: WorldMap, x: number, y: number): boolean {
+  return walkable(world, x, y) && !inVillage(world, x, y) && !houseAt(world, x, y) && villageDistance(x, y) >= 16;
+}
+
+function wildernessSpot(world: WorldMap, x: number, y: number): { x: number; y: number } {
+  if (monsterGround(world, x, y)) return { x, y };
+  for (let r = 1; r < 28; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (monsterGround(world, x + dx, y + dy)) return { x: x + dx, y: y + dy };
+      }
+    }
+  }
+  return { x: VILLAGE_X, y: VILLAGE_Y + 16 };
+}
+
+function keepMonstersWild(world: WorldMap, monsters: MonsterActor[]): void {
+  for (const actor of monsters) {
+    if (monsterGround(world, actor.x, actor.y)) continue;
+    const spot = wildernessSpot(world, actor.x, actor.y);
+    actor.x = spot.x;
+    actor.y = spot.y;
+  }
+}
+
 export function createSim(save: SaveBlob): Sim {
   const world = generateWorld(save.worldSeed);
   const spot = findNearestWalkable(world, save.hero.x, save.hero.y);
@@ -170,6 +197,7 @@ export function createSim(save: SaveBlob): Sim {
     save.log.unshift("The map starts hidden and grows as the hero explores.");
   }
   const monsters = spawnMonsters(save.worldSeed, world);
+  keepMonstersWild(world, monsters);
   ensureQuests(save);
   if ((save.quests?.length ?? 0) === 0) {
     for (const line of offerQuests(save, world, monsters)) save.log.unshift(line);
@@ -827,8 +855,10 @@ function returning(sim: Sim): void {
 
 export function stepSim(sim: Sim): void {
   sim.tick += 1;
+  keepMonstersWild(sim.world, sim.monsters);
   for (const actor of sim.monsters) {
     if (!actor.alive && actor.respawnAt > 0 && sim.tick >= actor.respawnAt) {
+      if (!monsterGround(sim.world, actor.x, actor.y)) continue;
       actor.alive = true;
       actor.hp = monsterDef(actor).hp;
       actor.respawnAt = 0;
