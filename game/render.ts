@@ -605,6 +605,102 @@ function drawTreeTrunk(
   }
 }
 
+const CANOPY_SORT = 0.25;
+const ACTOR_FEET = 0.88;
+const CANOPY_LAYER_W = 112;
+const CANOPY_LAYER_H = 88;
+const CANOPY_LAYER_LEFT = 48;
+const CANOPY_LAYER_UP = 56;
+
+let canopyLayer: HTMLCanvasElement | null = null;
+let canopyLayerCtx: CanvasRenderingContext2D | null = null;
+
+function canopySortLine(treeY: number): number {
+  return treeY + CANOPY_SORT;
+}
+
+function actorFeetY(actorY: number): number {
+  return actorY + ACTOR_FEET;
+}
+
+function behindCanopy(actorY: number, treeY: number): boolean {
+  return actorFeetY(actorY) < canopySortLine(treeY);
+}
+
+function canopyOverlapsActor(treeX: number, treeY: number, actorX: number, actorY: number, compact: boolean): boolean {
+  const reachX = compact ? 1 : 2;
+  const reachNorth = compact ? 2 : 3;
+  return Math.abs(actorX - treeX) <= reachX && actorY < treeY && treeY - actorY <= reachNorth;
+}
+
+function canopyFadeNeeded(
+  treeX: number,
+  treeY: number,
+  compact: boolean,
+  actors: Array<{ x: number; y: number }>,
+): boolean {
+  return actors.some((actor) => behindCanopy(actor.y, treeY) && canopyOverlapsActor(treeX, treeY, actor.x, actor.y, compact));
+}
+
+function canopyContext(): CanvasRenderingContext2D | null {
+  if (typeof document === "undefined") return null;
+  if (!canopyLayer) {
+    canopyLayer = document.createElement("canvas");
+    canopyLayer.width = CANOPY_LAYER_W;
+    canopyLayer.height = CANOPY_LAYER_H;
+    canopyLayerCtx = canopyLayer.getContext("2d");
+  }
+  if (!canopyLayerCtx) return null;
+  canopyLayerCtx.imageSmoothingEnabled = false;
+  canopyLayerCtx.clearRect(0, 0, CANOPY_LAYER_W, CANOPY_LAYER_H);
+  return canopyLayerCtx;
+}
+
+function drawTreeCanopyMaybeFaded(
+  ctx: CanvasRenderingContext2D,
+  kind: number,
+  sx: number,
+  sy: number,
+  tick: number,
+  seed: number,
+  explored: FogMap,
+  camX: number,
+  camY: number,
+  compact: boolean,
+  fade: boolean,
+): void {
+  if (!fade) {
+    drawTreeCanopy(ctx, kind, sx, sy, tick, seed, explored, camX, camY, compact);
+    return;
+  }
+  const layer = canopyContext();
+  if (!layer || !canopyLayer) {
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    drawTreeCanopy(ctx, kind, sx, sy, tick, seed, explored, camX, camY, compact);
+    ctx.restore();
+    return;
+  }
+  const originX = Math.round(sx) - CANOPY_LAYER_LEFT;
+  const originY = Math.round(sy) - CANOPY_LAYER_UP;
+  drawTreeCanopy(
+    layer,
+    kind,
+    sx - originX,
+    sy - originY,
+    tick,
+    seed,
+    explored,
+    camX + originX,
+    camY + originY,
+    compact,
+  );
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  ctx.drawImage(canopyLayer, originX, originY);
+  ctx.restore();
+}
+
 function drawProp(
   ctx: CanvasRenderingContext2D,
   world: WorldMap,
@@ -942,6 +1038,21 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
 
   type Piece = { depth: number; draw: () => void };
   const pieces: Piece[] = [];
+  const layerActors: Array<{ x: number; y: number }> = [{ x: hero.x, y: hero.y }];
+
+  for (const actor of sim.monsters) {
+    if (!actor.alive || !isExplored(sim.explored, actor.x, actor.y)) continue;
+    if (inVillage(sim.world, actor.x, actor.y) || houseAt(sim.world, actor.x, actor.y)) continue;
+    const sx = actor.x * TILE - camX;
+    const sy = actor.y * TILE - camY;
+    if (sx < -TILE || sy < -TILE || sx > worldViewW + TILE || sy > worldViewH + TILE) continue;
+    layerActors.push({ x: actor.x, y: actor.y });
+    const def = getCatalog().monsterById.get(actor.defId);
+    pieces.push({
+      depth: actor.y + 0.3,
+      draw: () => drawMonster(ctx, sx, sy, Boolean(def?.elite), Boolean(def?.magic), def?.name ?? ""),
+    });
+  }
 
   for (let y = treeY0; y <= treeY1; y++) {
     for (let x = treeX0; x <= treeX1; x++) {
@@ -950,9 +1061,27 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
       const kind = treeKind(sim.world.seed, x, y);
       const sx = x * TILE - camX;
       const sy = y * TILE - camY;
+      const compact = tileAt(sim.world, x, y) === 10;
+      const fade = canopyFadeNeeded(x, y, compact, layerActors);
       pieces.push({
         depth: y + 0.2,
         draw: () => drawTreeTrunk(ctx, kind, sx, sy, sim.explored, camX, camY),
+      });
+      pieces.push({
+        depth: canopySortLine(y),
+        draw: () => drawTreeCanopyMaybeFaded(
+          ctx,
+          kind,
+          sx,
+          sy,
+          sim.tick,
+          hash(sim.world.seed, x, y),
+          sim.explored,
+          camX,
+          camY,
+          compact,
+          fade,
+        ),
       });
     }
   }
@@ -977,34 +1106,6 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
   pieces.sort((a, b) => a.depth - b.depth);
   for (const piece of pieces) piece.draw();
 
-  for (let y = treeY0; y <= treeY1; y++) {
-    for (let x = treeX0; x <= treeX1; x++) {
-      if (!hasTree(sim.world, x, y)) continue;
-      if (!isExplored(sim.explored, x, y)) continue;
-      drawTreeCanopy(
-        ctx,
-        treeKind(sim.world.seed, x, y),
-        x * TILE - camX,
-        y * TILE - camY,
-        sim.tick,
-        hash(sim.world.seed, x, y),
-        sim.explored,
-        camX,
-        camY,
-        tileAt(sim.world, x, y) === 10,
-      );
-    }
-  }
-  for (const actor of sim.monsters) {
-    if (!actor.alive || !isExplored(sim.explored, actor.x, actor.y)) continue;
-    if (inVillage(sim.world, actor.x, actor.y) || houseAt(sim.world, actor.x, actor.y)) continue;
-    const sx = actor.x * TILE - camX;
-    const sy = actor.y * TILE - camY;
-    if (sx < -TILE || sy < -TILE || sx > worldViewW + TILE || sy > worldViewH + TILE) continue;
-    const def = getCatalog().monsterById.get(actor.defId);
-    drawMonster(ctx, sx, sy, Boolean(def?.elite), Boolean(def?.magic), def?.name ?? "");
-  }
-  drawHero(ctx, hero.x * TILE - camX, hero.y * TILE - camY);
   drawHeroFx(ctx, sim, hero.x * TILE - camX, hero.y * TILE - camY);
   ctx.restore();
 }
