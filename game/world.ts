@@ -1,7 +1,7 @@
 import { astarStep } from "./path";
 import { valueNoise } from "./rng";
 import { REGIONS, regionAt, regionByVillageId } from "./regions";
-import type { BiomeId, TileId } from "./types";
+import type { BiomeId, ShopKind, TileId } from "./types";
 
 export const WORLD_LIMIT = 2147483647;
 export const VILLAGE_X = 48;
@@ -25,7 +25,28 @@ export type House = {
   doorX: number;
   doorY: number;
   style: number;
+  shop: ShopKind;
+  npc: string;
+  title: string;
 };
+
+const SHOP_FACE: Record<ShopKind, { npc: string; title: string }> = {
+  weaponsmith: { npc: "Brynja the Smith", title: "Weaponsmith" },
+  shieldmaker: { npc: "Yrsa the Shieldmaker", title: "Shieldmaker" },
+  baker: { npc: "Nanna the Baker", title: "Baker" },
+  mage: { npc: "Eira the Mage", title: "Mage" },
+  druid: { npc: "Disa the Herbalist", title: "Druid" },
+  alchemist: { npc: "Siv the Alchemist", title: "Alchemist" },
+};
+
+const VILLAGE_SHOPS: ShopKind[][] = [
+  ["weaponsmith", "shieldmaker", "baker", "mage"],
+  ["druid", "alchemist", "baker"],
+  ["mage", "shieldmaker", "weaponsmith", "druid"],
+  ["alchemist", "baker", "shieldmaker"],
+  ["weaponsmith", "mage", "druid"],
+  ["alchemist", "shieldmaker"],
+];
 
 export type WorldMap = {
   seed: number;
@@ -78,16 +99,40 @@ export function nearestVillage(world: WorldMap, x: number, y: number): Village {
 
 export function housesOf(village: Village): House[] {
   const layout = regionByVillageId(village.id).houses;
-  return layout.map((spec, index) => ({
-    id: village.id * 8 + index,
-    x: village.x + spec.x,
-    y: village.y + spec.y,
-    w: spec.w,
-    h: spec.h,
-    doorX: village.x + spec.doorX,
-    doorY: village.y + spec.doorY,
-    style: spec.style,
-  }));
+  const shops = VILLAGE_SHOPS[Math.max(0, Math.min(VILLAGE_SHOPS.length - 1, village.id))] ?? VILLAGE_SHOPS[0]!;
+  return layout.map((spec, index) => {
+    const shop = shops[index % shops.length]!;
+    const face = SHOP_FACE[shop];
+    return {
+      id: village.id * 8 + index,
+      x: village.x + spec.x,
+      y: village.y + spec.y,
+      w: spec.w,
+      h: spec.h,
+      doorX: village.x + spec.doorX,
+      doorY: village.y + spec.doorY,
+      style: spec.style,
+      shop,
+      npc: face.npc,
+      title: face.title,
+    };
+  });
+}
+
+export function shopHouse(village: Village, shop: ShopKind): House | undefined {
+  return housesOf(village).find((house) => house.shop === shop);
+}
+
+export function shopStand(house: House): { x: number; y: number } {
+  return {
+    x: house.doorX,
+    y: house.doorY === house.y ? house.y + 1 : house.y + house.h - 2,
+  };
+}
+
+export function shopExit(house: House): { x: number; y: number } {
+  if (house.doorY === house.y) return { x: house.doorX, y: house.doorY - 1 };
+  return { x: house.doorX, y: house.doorY + 1 };
 }
 
 export function housesInView(world: WorldMap, x0: number, y0: number, x1: number, y1: number): House[] {

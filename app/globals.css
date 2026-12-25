@@ -541,6 +541,142 @@ button.item-icon { padding: 0; min-height: 72px; }
 .creation-fields label { flex: 1 1 140px; }
 .start-btn { min-width: 220px; color: var(--gold); }
 
+.shop-screen {
+  position: absolute;
+  inset: 0 0 64px 0;
+  z-index: 2;
+  overflow: hidden;
+  background: #120e0a;
+}
+
+.shop-scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: auto;
+}
+
+.shop-screen-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(12, 8, 6, 0.18), rgba(12, 8, 6, 0.72) 58%, rgba(12, 8, 6, 0.92));
+}
+
+.shop-stage {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 12px 12px 10px;
+}
+
+.shop-talk {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+  min-height: 0;
+}
+
+.shop-portrait {
+  width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  object-position: bottom center;
+  filter: drop-shadow(0 8px 0 rgba(0, 0, 0, 0.35));
+}
+
+.shop-dialog {
+  padding: 12px 14px;
+  min-height: 96px;
+  height: auto;
+}
+
+.shop-dialog strong { color: #6a4528; display: block; margin-bottom: 6px; }
+.shop-dialog p { margin: 0 0 8px; }
+.shop-dialog small { color: #6a4528; }
+
+.shop-phase-banner {
+  color: #f0d080;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+}
+
+.shop-trade {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: rgba(18, 12, 8, 0.88);
+  box-shadow: inset 2px 2px 0 #d4b06a, inset -2px -2px 0 #2a1a10, 0 0 0 2px #1a120c;
+}
+
+.shop-wares {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.shop-ware {
+  position: relative;
+  background: #1a120c;
+  min-height: 64px;
+}
+
+.shop-ware canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+.shop-ware.look, .shop-ware.chosen, .shop-ware.sell, .shop-ware.buy {
+  box-shadow: 0 0 0 2px #f0d080;
+}
+
+.shop-ware-mark {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  background: rgba(18, 12, 8, 0.86);
+  color: #f0d080;
+  font-size: 10px;
+  text-align: center;
+  padding: 1px 0;
+}
+
+.shop-ware-caption {
+  display: grid;
+  gap: 1px;
+  padding: 3px 4px 4px;
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.shop-ware-caption .item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shop-focus, .shop-pending {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.shop-focus-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.shop-price { color: #e0b85a; }
+
 @media (max-width: 860px) {
   .icon-dock { flex-wrap: nowrap; gap: 3px; padding: 6px 4px; }
   .icon-btn { width: 36px; height: 36px; min-height: 36px; padding: 3px; flex: 0 0 auto; }
@@ -562,4 +698,14 @@ button.item-icon { padding: 0; min-height: 72px; }
   .attr-grid, .attr-tiles, .chip-row { grid-template-columns: 1fr 1fr; }
   .board-row { grid-template-columns: 1fr 1fr; }
   h1 { font-size: 26px; }
+  .shop-screen { inset: 0 0 52px 0; }
+  .shop-stage { padding: 8px; gap: 8px; }
+  .shop-talk { grid-template-columns: 96px minmax(0, 1fr); gap: 8px; }
+  .shop-portrait { max-height: 150px; }
+  .shop-dialog { min-height: 78px; padding: 8px 10px; }
+  .shop-wares { gap: 4px; }
+  .shop-ware { min-height: 52px; }
+  .shop-ware-caption { font-size: 8px; padding: 2px 3px 3px; }
+  .shop-phase-banner { font-size: 12px; }
+  .shop-focus, .shop-pending { grid-template-columns: 56px minmax(0, 1fr); }
 }

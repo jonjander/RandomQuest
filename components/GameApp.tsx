@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { catalogCounts, getCatalog } from "@/game/catalog";
 import { createSave, emptyAttributes, pointsSpent, debuffPoints, BASE_POINTS, ATTR_MAX, ATTR_MIN } from "@/game/hero";
 import { ATTRIBUTE_SV, CLASS_SV, DEBUFFS, RACE_SV, catalogItemNames, itemClass, itemClassLabel, itemShortStat, itemStatLines, plainName, splitNamedText } from "@/game/names";
 import { countExplored } from "@/game/fog";
 import { drawEmptySlot, drawFullMap, drawItemIcon, drawMenuIcon, drawMinimap, drawWorld, type MapCamera } from "@/game/render";
 import { loadLocalSave, localLeaderboard, writeLocalSave, type LeaderRow } from "@/game/save";
-import { BAG_CAPACITY, GOLD_SLOT_ID, createSim, modeLabel, placeLabel, stepSim, type Sim } from "@/game/sim";
+import { BAG_CAPACITY, GOLD_SLOT_ID, createSim, modeLabel, placeLabel, stepSim, type ShopVisit, type Sim } from "@/game/sim";
+import { shopPrice } from "@/game/shops";
 import { isInsideHouse } from "@/game/world";
-import { ATTRIBUTE_IDS, type Attributes, type ClassId, type ItemDef, type RaceId, type SaveBlob } from "@/game/types";
+import { ATTRIBUTE_IDS, type Attributes, type ClassId, type ItemDef, type RaceId, type SaveBlob, type ShopKind } from "@/game/types";
 import { formatXp, levelFromXp } from "@/game/xp";
 
 const RACES = Object.keys(RACE_SV) as RaceId[];
@@ -158,6 +159,130 @@ function ItemIcon({
   );
 }
 
+function publicUrl(path: string): string {
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/RandomQuest")) return `/RandomQuest${path}`;
+  return path;
+}
+
+function shopArt(kind: ShopKind, piece: "scene" | "portrait"): string {
+  return publicUrl(`/shops/${piece}-${kind}.jpg`);
+}
+
+function ShopWare({
+  item,
+  mark,
+  price,
+}: {
+  item: ItemDef | undefined;
+  mark?: "look" | "chosen" | "sell" | "buy";
+  price?: number;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx || !item) return;
+    drawItemIcon(ctx, item.kind, item.id, item.rarity);
+  }, [item]);
+  if (!item) return null;
+  return (
+    <div className={`shop-ware${mark ? ` ${mark}` : ""}`} data-shop-ware={item.id} data-shop-mark={mark ?? ""}>
+      <canvas ref={ref} width={96} height={96} />
+      {mark ? <span className="shop-ware-mark">{mark === "look" ? "LOOK" : mark === "chosen" ? "CHOSEN" : mark === "sell" ? "SELL" : "BUY"}</span> : null}
+      {price != null ? (
+        <span className="shop-ware-caption">
+          <ItemName item={item} />
+          <span className="shop-price">{price} gold</span>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function shopPhaseLabel(visit: ShopVisit): string {
+  if (visit.phase === "enter") return "Talking";
+  if (visit.phase === "browse") return "Browsing";
+  if (visit.phase === "select") return "Choosing";
+  if (visit.phase === "sell") return visit.neededSell ? "Selling to raise gold" : "Selling";
+  if (visit.phase === "buy") return "Buying";
+  return visit.phase;
+}
+
+function shopDialog(visit: ShopVisit): string {
+  if (visit.phase === "enter") return `${visit.npc}: Welcome to the ${visit.title.toLowerCase()}. Look over the stock.`;
+  if (visit.phase === "browse") return visit.caption;
+  if (visit.phase === "select") {
+    const held = visit.caption.replace(/^.*? holds up /, "").replace(/\.$/, "");
+    return held && held !== visit.caption ? `${visit.npc}: Take a close look at ${held}.` : visit.caption;
+  }
+  if (visit.phase === "sell") return visit.caption;
+  if (visit.phase === "buy") return visit.caption;
+  return visit.caption;
+}
+
+function ShopScreen({ visit, gold }: { visit: ShopVisit; gold: number }) {
+  const catalog = getCatalog();
+  const stock = visit.stock.map((id) => catalog.itemById.get(id)).filter((item): item is ItemDef => Boolean(item));
+  const looking = visit.phase === "browse" ? catalog.itemById.get(visit.stock[visit.browseIndex] ?? -1) : undefined;
+  const chosen = visit.selectedId ? catalog.itemById.get(visit.selectedId) : undefined;
+  const selling = visit.sellingId ? catalog.itemById.get(visit.sellingId) : undefined;
+  const focus = visit.phase === "sell" ? selling : visit.phase === "browse" ? looking : chosen ?? looking;
+  const showTrade = visit.phase === "enter" || visit.phase === "browse" || visit.phase === "select" || visit.phase === "sell" || visit.phase === "buy";
+  const needed = chosen ? shopPrice(chosen) : 0;
+  return (
+    <section className="shop-screen" data-shop-screen={visit.phase} data-shop-kind={visit.shop}>
+      <img className="shop-scene" src={shopArt(visit.shop, "scene")} alt={`${visit.title} interior`} />
+      <div className="shop-screen-shade" />
+      <div className="shop-stage">
+        <div className="shop-talk">
+          <img className="shop-portrait" src={shopArt(visit.shop, "portrait")} alt={visit.npc} />
+          <div className="shop-dialog parchment">
+            <strong>{visit.npc}</strong>
+            <p>{shopDialog(visit)}</p>
+            <small>{visit.title} · {shopPhaseLabel(visit)} · Gold {gold}{chosen && visit.phase !== "buy" ? ` · wants ${plainName(chosen.name)} for ${needed}` : ""}</small>
+          </div>
+        </div>
+        {showTrade ? (
+          <div className="shop-trade" data-shop-trade-panel={visit.phase}>
+            <div className="shop-phase-banner" data-shop-phase-label={shopPhaseLabel(visit)}>{shopPhaseLabel(visit)}</div>
+            <div className="shop-wares" aria-label="Shop wares">
+              {stock.map((item, index) => {
+                const mark = visit.phase === "browse" && visit.browseIndex === index
+                  ? "look"
+                  : visit.selectedId === item.id && (visit.phase === "select" || visit.phase === "sell" || visit.phase === "buy")
+                    ? "chosen"
+                    : undefined;
+                return <ShopWare key={item.id} item={item} mark={mark} price={shopPrice(item)} />;
+              })}
+            </div>
+            {focus ? (
+              <div className={`shop-focus ${visit.phase}`} data-shop-focus={plainName(focus.name)}>
+                <ShopWare key={focus.id} item={focus} mark={visit.phase === "sell" ? "sell" : visit.phase === "buy" ? "buy" : visit.phase === "select" ? "chosen" : visit.phase === "enter" ? undefined : "look"} />
+                <div className="shop-focus-copy">
+                  <ItemName item={focus} />
+                  <span className="item-stat">{itemClassLabel(focus)} · {itemShortStat(focus)}</span>
+                  <span className="shop-price">{visit.phase === "sell" ? `${focus.value} gold` : `${shopPrice(focus)} gold`}</span>
+                  {visit.phase === "enter" ? <span>Stock on the counter</span> : null}
+                  {visit.phase === "browse" ? <span>Looking at this ware</span> : null}
+                  {visit.phase === "select" ? <span>Hero holds this item up</span> : null}
+                  {visit.phase === "sell" ? <span>Selling this to {visit.npc}{visit.neededSell ? " to raise gold" : ""}</span> : null}
+                  {visit.phase === "buy" ? <span>Buying this from {visit.npc} for {shopPrice(focus)} gold · purse {gold}</span> : null}
+                </div>
+              </div>
+            ) : null}
+            {visit.phase === "sell" && chosen && selling && chosen.id !== selling.id ? (
+              <div className="shop-pending">
+                <ShopWare key={chosen.id} item={chosen} mark="chosen" />
+                <span>Still chosen: {plainName(chosen.name)} · needs {shopPrice(chosen)} gold · has {gold}</span>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
 export function GameApp() {
   const [ready, setReady] = useState(false);
   const [save, setSave] = useState<SaveBlob | null>(null);
@@ -295,6 +420,11 @@ function Watch({ save }: { save: SaveBlob }) {
   const [mode, setMode] = useState("Wandering");
   const [place, setPlace] = useState("Village");
   const [inside, setInside] = useState(false);
+  const [shop, setShop] = useState("");
+  const [shopPhase, setShopPhase] = useState("");
+  const [shopTrade, setShopTrade] = useState("");
+  const [shopCaption, setShopCaption] = useState("");
+  const [shopVisit, setShopVisit] = useState<ShopVisit | null>(null);
   const [log, setLog] = useState(save.log);
   const [battle, setBattle] = useState<{ title: string; lines: string[] } | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
@@ -332,6 +462,11 @@ function Watch({ save }: { save: SaveBlob }) {
       setMode(modeLabel(current.mode));
       setPlace(placeLabel(current));
       setInside(isInsideHouse(current.world, current.save.hero.x, current.save.hero.y));
+      setShop(current.shopVisit?.shop ?? "");
+      setShopPhase(current.shopVisit?.phase ?? "");
+      setShopTrade(current.shopVisit?.trade ?? "");
+      setShopCaption(current.shopVisit?.caption ?? "");
+      setShopVisit(current.shopVisit ? { ...current.shopVisit, stock: [...current.shopVisit.stock], sellQueue: [...current.shopVisit.sellQueue] } : null);
       setLog([...current.save.log]);
       setBattle(current.battle ? { title: current.battle.title, lines: [...current.battle.lines] } : null);
       setExploredCount(countExplored(current.explored));
@@ -428,10 +563,14 @@ function Watch({ save }: { save: SaveBlob }) {
   const panelLabel = PANELS.find((entry) => entry.id === panel)?.label ?? "";
 
   return (
-    <main className="game" data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-mode={mode}>
+    <main className="game" data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-mode={mode} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0}>
       <div className="stage-full" ref={stageRef}>
         <canvas ref={canvasRef} className="world-canvas" width={1280} height={800} aria-label="World map" />
       </div>
+
+      {shopVisit && shopVisit.phase !== "walk" && shopVisit.phase !== "leave" ? (
+        <ShopScreen visit={shopVisit} gold={hud.gold} />
+      ) : null}
 
       <nav className="icon-dock" aria-label="Game panels">
         {PANELS.map((entry) => (

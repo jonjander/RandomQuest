@@ -1669,6 +1669,24 @@ const FX_ICONS: Record<FxKind, string[]> = {
     "................",
     "................",
   ],
+  shop: [
+    "................",
+    "....kkkkkkkk....",
+    "...kgyyyyyygk...",
+    "...kgywwyyygk...",
+    "...kgyyyyyygk...",
+    "....kkkkkkkk....",
+    "......kkkk......",
+    ".....kgyygk.....",
+    "....kgywwygk....",
+    "....kgyyyygk....",
+    ".....kgyygk.....",
+    "......kkkk......",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
 };
 
 const FX_SPARK: Record<FxKind, string[]> = {
@@ -1683,6 +1701,7 @@ const FX_SPARK: Record<FxKind, string[]> = {
   quest: ["#f4efe4", "#c4a060", "#8ee07a"],
   retreat: ["#c4a060", "#8a8174", "#e07030"],
   exp: ["#f0d878", "#fff1b0", "#e0b040"],
+  shop: ["#e0b040", "#f0d878", "#c4a060"],
 };
 
 function drawFloatingIcons(

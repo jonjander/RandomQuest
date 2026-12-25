@@ -146,4 +146,8 @@ export type SaveBlob = {
   metNpcs?: string[];
 };
 
-export type CombatMode = "explore" | "direct" | "turns" | "returning" | "village";
+export type CombatMode = "explore" | "direct" | "turns" | "returning" | "village" | "shop";
+
+export type ShopKind = "weaponsmith" | "druid" | "baker" | "mage" | "shieldmaker" | "alchemist";
+
+export type ShopPhase = "walk" | "enter" | "browse" | "select" | "sell" | "buy" | "leave";

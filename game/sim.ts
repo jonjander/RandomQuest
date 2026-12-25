@@ -8,7 +8,6 @@ import {
   noteKill,
   offerQuests,
   offerWildQuest,
-  questItemIds,
   readyVillageTurnIn,
   readyWildTurnIn,
   turnInQuests,
@@ -21,6 +20,19 @@ import { planHeroStep } from "./path";
 import { nextRegion, regionAt, regionIndexAt } from "./regions";
 import { levelFromXp } from "./xp";
 import { refreshVitals } from "./hero";
+import {
+  buyItem,
+  canCarryItem,
+  goldAfterSelling,
+  keptPotionCount,
+  pickShopKind,
+  sellOne,
+  sellQueueFor,
+  sellableSlots,
+  shopPrice,
+  shopStock,
+  wantedItem,
+} from "./shops";
 import {
   VILLAGE_X,
   VILLAGE_Y,
@@ -35,15 +47,19 @@ import {
   inVillage,
   isInsideHouse,
   nearestVillage,
+  shopExit,
+  shopHouse,
+  shopStand,
   tileAt,
   villageAt,
   villageDistance,
   villagesNear,
   walkable,
+  type House,
   type Village,
   type WorldMap,
 } from "./world";
-import type { CombatMode, Hero, MonsterDef, SaveBlob } from "./types";
+import type { CombatMode, Hero, ItemDef, MonsterDef, SaveBlob, ShopKind, ShopPhase } from "./types";
 
 export type MonsterActor = {
   key: string;
@@ -71,7 +87,30 @@ export type BattleView = {
   holdUntil: number;
 };
 
-export type FxKind = "hit" | "hurt" | "spell" | "poison" | "loot" | "gold" | "heal" | "level" | "quest" | "retreat" | "exp";
+export type FxKind = "hit" | "hurt" | "spell" | "poison" | "loot" | "gold" | "heal" | "level" | "quest" | "retreat" | "exp" | "shop";
+
+export type ShopVisit = {
+  shop: ShopKind;
+  title: string;
+  npc: string;
+  houseId: number;
+  stock: number[];
+  browseIndex: number;
+  selectedId: number | null;
+  sellQueue: number[];
+  phase: ShopPhase;
+  phaseTick: number;
+  soldCount: number;
+  sellingId: number | null;
+  boughtId: number | null;
+  neededSell: boolean;
+  trade: "buy" | "sell-then-buy" | "sell" | "browse" | null;
+  standX: number;
+  standY: number;
+  exitX: number;
+  exitY: number;
+  caption: string;
+};
 
 export type FxCue = {
   kind: FxKind;
@@ -104,6 +143,10 @@ export type Sim = {
   returnVillage: { x: number; y: number };
   returnKind: "village" | "npc";
   npcWait: number;
+  shopVisit: ShopVisit | null;
+  shopBuys: number;
+  shopSellBuys: number;
+  lastShopTick: number;
 };
 
 export const BAG_CAPACITY = 12;
@@ -397,6 +440,10 @@ export function createSim(save: SaveBlob): Sim {
     returnVillage: { x: VILLAGE_X, y: VILLAGE_Y },
     returnKind: "village",
     npcWait: 0,
+    shopVisit: null,
+    shopBuys: 0,
+    shopSellBuys: 0,
+    lastShopTick: -1000,
   };
 }
 
@@ -1031,67 +1078,14 @@ function mergeInventory(h: Hero): void {
 
 function villageTurn(sim: Sim): void {
   const h = hero(sim);
-  const catalog = getCatalog();
   mergeInventory(h);
-  let sold = 0;
-  let earned = 0;
-  let potionsKept = 0;
-  h.inventory = h.inventory.filter((slot) => {
-    const item = catalog.itemById.get(slot.itemId);
-    if (!item) return false;
-    if (slot.itemId === h.weaponId || slot.itemId === h.armorId) return true;
-    if (questItemIds(sim.save).has(slot.itemId)) return true;
-    if (item.kind === "potion" && potionsKept < 3) {
-      const keep = Math.min(slot.qty, 3 - potionsKept);
-      potionsKept += keep;
-      if (keep < slot.qty) {
-        sold += slot.qty - keep;
-        earned += item.value * (slot.qty - keep);
-        slot.qty = keep;
-      }
-      return keep > 0;
-    }
-    sold += slot.qty;
-    earned += item.value * slot.qty;
-    return false;
-  });
-  h.gold += earned;
-  const potion = catalog.items.find((item) => item.kind === "potion" && item.level <= h.level + 2) ?? catalog.itemById.get(3001)!;
-  while (
-    (h.inventory.some((slot) => slot.itemId === potion.id) || h.inventory.length < ITEM_BAG_LIMIT - 1)
-    && h.gold >= potion.value
-    && (h.inventory.find((slot) => slot.itemId === potion.id)?.qty ?? 0) < 3
-  ) {
-    h.gold -= potion.value;
-    addItem(h, potion.id, 1);
-  }
-  while (h.inventory.length > ITEM_BAG_LIMIT - 2) {
-    const extra = h.inventory.find((slot) => slot.itemId !== h.weaponId && slot.itemId !== h.armorId && !questItemIds(sim.save).has(slot.itemId));
-    if (!extra) break;
-    const item = catalog.itemById.get(extra.itemId);
-    extra.qty -= 1;
-    sold += 1;
-    h.gold += item?.value ?? 0;
-    if (extra.qty <= 0) h.inventory = h.inventory.filter((slot) => slot.qty > 0);
-  }
-  const upgrade = catalog.weapons
-    .filter((weapon) => weapon.level <= h.level + 1 && weapon.value <= h.gold)
-    .sort((a, b) => b.power - a.power)[0];
-  if (upgrade && upgrade.power > (catalog.itemById.get(h.weaponId)?.power ?? 0)) {
-    h.gold -= upgrade.value;
-    h.weaponId = upgrade.id;
-    addItem(h, upgrade.id, 1);
-  }
   h.hp = h.maxHp;
   h.mp = h.maxMp;
   h.poisoned = 0;
   h.villageVisits += 1;
   cue(sim, "heal");
-  if (earned > 0) cue(sim, "gold");
   const villageName = regionAt(h.x, h.y).villageName;
-  pushLog(sim, earned > 0
-    ? `${villageName} tends ${h.name}'s wounds and buys the spare goods.`
-    : `${villageName} tends ${h.name}'s wounds and sends the hero onward.`);
+  pushLog(sim, `${villageName} tends ${h.name}'s wounds.`);
   const turnedIn = turnInQuests(sim.save);
   const offered = offerQuests(sim.save, sim.world, sim.monsters);
   for (const line of turnedIn) pushLog(sim, line);
@@ -1100,10 +1094,268 @@ function villageTurn(sim: Sim): void {
   cueQuest(sim, offered);
   if (turnedIn.some((line) => line.includes(" gold"))) cue(sim, "gold");
   if (turnedIn.some((line) => line.includes(" gives "))) cue(sim, "loot");
-  sim.mode = "explore";
-  sim.leavingVillage = true;
   sim.wanderGoal = null;
   sim.questPatience = 0;
+  sim.houseTarget = null;
+  if (!beginShopVisit(sim)) {
+    sim.mode = "explore";
+    sim.leavingVillage = true;
+  }
+}
+
+function stockItems(visit: ShopVisit): ItemDef[] {
+  const catalog = getCatalog();
+  return visit.stock.map((id) => catalog.itemById.get(id)).filter((item): item is ItemDef => Boolean(item));
+}
+
+function beginShopVisit(sim: Sim): boolean {
+  const h = hero(sim);
+  const village = villageAt(sim.world, h.x, h.y) ?? nearestVillage(sim.world, h.x, h.y);
+  const houses = housesOf(village);
+  const kind = pickShopKind(sim.save, houses.map((house) => house.shop));
+  const house = shopHouse(village, kind) ?? houses[0];
+  if (!house) return false;
+  const stock = shopStock(house.shop, h, sim.save.worldSeed, h.villageVisits);
+  const wanted = wantedItem(house.shop, h, stock, sim.save);
+  const overflow = h.inventory.length >= ITEM_BAG_LIMIT;
+  if (!wanted && !overflow) return false;
+  const stand = shopStand(house);
+  const exit = shopExit(house);
+  sim.shopVisit = {
+    shop: house.shop,
+    title: house.title,
+    npc: house.npc,
+    houseId: house.id,
+    stock: stock.map((item) => item.id),
+    browseIndex: 0,
+    selectedId: null,
+    sellQueue: [],
+    phase: "walk",
+    phaseTick: 0,
+    soldCount: 0,
+    sellingId: null,
+    boughtId: null,
+    neededSell: false,
+    trade: null,
+    standX: stand.x,
+    standY: stand.y,
+    exitX: exit.x,
+    exitY: exit.y,
+    caption: `${h.name} walks to the ${house.title.toLowerCase()}.`,
+  };
+  sim.mode = "shop";
+  pushLog(sim, `${h.name} walks to the ${house.title.toLowerCase()} to trade with ${house.npc}.`);
+  return true;
+}
+
+function walkShop(sim: Sim, tx: number, ty: number): boolean {
+  const h = hero(sim);
+  if (h.x === tx && h.y === ty) return true;
+  walkTo(sim, tx, ty);
+  return h.x === tx && h.y === ty;
+}
+
+function planShopTrade(sim: Sim): void {
+  const visit = sim.shopVisit;
+  if (!visit) return;
+  const h = hero(sim);
+  const stock = stockItems(visit);
+  const wanted = wantedItem(visit.shop, h, stock, sim.save);
+  visit.sellQueue = [];
+  visit.selectedId = wanted?.id ?? null;
+  visit.neededSell = false;
+  if (wanted) {
+    const copies = wanted.kind === "potion" ? Math.max(1, 3 - keptPotionCount(h)) : 1;
+    const queue = sellQueueFor(sim.save, wanted, copies);
+    const price = shopPrice(wanted) * copies;
+    const canAfford = h.gold >= shopPrice(wanted) || goldAfterSelling(sim.save) >= shopPrice(wanted);
+    const canHold = canCarryItem(h, wanted.id) || queue.length > 0;
+    if (canAfford && canHold) {
+      visit.sellQueue = queue;
+      visit.neededSell = queue.length > 0 && h.gold < price;
+      visit.trade = visit.neededSell ? "sell-then-buy" : "buy";
+      visit.caption = visit.neededSell
+        ? `${h.name} chooses ${plainName(wanted.name)} and needs more gold.`
+        : `${h.name} chooses ${plainName(wanted.name)}.`;
+    } else if (queue.length > 0 || sellableSlots(sim.save).length > 0) {
+      visit.trade = "sell";
+      visit.selectedId = null;
+      visit.sellQueue = sellQueueFor(sim.save, null);
+      if (visit.sellQueue.length === 0) {
+        for (const slot of sellableSlots(sim.save)) {
+          for (let i = 0; i < slot.qty; i++) visit.sellQueue.push(slot.itemId);
+        }
+      }
+      visit.caption = `${h.name} looks over the stock, then offers spare goods.`;
+    } else {
+      visit.trade = "browse";
+      visit.caption = `${h.name} looks through the stock and leaves the ${plainName(wanted.name)} behind.`;
+    }
+    return;
+  }
+  const overflow = h.inventory.length >= ITEM_BAG_LIMIT ? sellQueueFor(sim.save, null) : [];
+  if (overflow.length > 0) {
+    visit.trade = "sell";
+    visit.sellQueue = overflow;
+    visit.caption = `${h.name} offers spare goods to ${visit.npc}.`;
+    return;
+  }
+  visit.trade = "browse";
+  visit.caption = `${h.name} looks through the stock at the ${visit.title.toLowerCase()}.`;
+}
+
+function finishShopVisit(sim: Sim): void {
+  const h = hero(sim);
+  let guard = 0;
+  while (guard < 40) {
+    guard += 1;
+    const extra = sellableSlots(sim.save)[0];
+    if (!extra) break;
+    sellOne(h, extra.itemId);
+  }
+  sim.shopVisit = null;
+  sim.mode = "explore";
+  sim.leavingVillage = true;
+  sim.lastShopTick = sim.tick;
+}
+
+function shopTurn(sim: Sim): void {
+  const visit = sim.shopVisit;
+  const h = hero(sim);
+  if (!visit) {
+    finishShopVisit(sim);
+    return;
+  }
+  visit.phaseTick += 1;
+  if (visit.phase === "walk") {
+    if (walkShop(sim, visit.standX, visit.standY)) {
+      visit.phase = "enter";
+      visit.phaseTick = 0;
+      visit.caption = `${h.name} steps into the ${visit.title.toLowerCase()}.`;
+      pushLog(sim, `${h.name} steps into the ${visit.title.toLowerCase()}.`);
+    } else if (visit.phaseTick > 64) {
+      finishShopVisit(sim);
+    }
+    return;
+  }
+  if (visit.phase === "enter") {
+    if (visit.phaseTick >= 4) {
+      visit.phase = "browse";
+      visit.phaseTick = 0;
+      visit.browseIndex = 0;
+      visit.caption = `${h.name} looks through the wares.`;
+      pushLog(sim, `${h.name} looks through the stock at the ${visit.title.toLowerCase()}.`);
+    }
+    return;
+  }
+  if (visit.phase === "browse") {
+    const stock = visit.stock;
+    if (stock.length > 0) visit.browseIndex = Math.min(stock.length - 1, Math.floor((visit.phaseTick - 1) / 4));
+    const shown = getCatalog().itemById.get(stock[visit.browseIndex] ?? -1);
+    if (shown) visit.caption = `${h.name} looks at ${plainName(shown.name)}.`;
+    if (visit.phaseTick >= Math.max(12, stock.length * 4)) {
+      planShopTrade(sim);
+      visit.phase = visit.selectedId ? "select" : visit.sellQueue.length > 0 ? "sell" : "leave";
+      visit.phaseTick = 0;
+      visit.sellingId = visit.phase === "sell" ? visit.sellQueue[0] ?? null : null;
+      if (visit.selectedId) {
+        const chosen = getCatalog().itemById.get(visit.selectedId);
+        pushLog(sim, `${h.name} chooses ${plainName(chosen?.name ?? "an item")}.`);
+        cue(sim, "shop");
+      } else if (visit.phase === "leave") {
+        visit.caption = `${h.name} leaves the ${visit.title.toLowerCase()}.`;
+      }
+    }
+    return;
+  }
+  if (visit.phase === "select") {
+    const chosen = getCatalog().itemById.get(visit.selectedId ?? -1);
+    visit.caption = chosen
+      ? `${h.name} holds up ${plainName(chosen.name)}.`
+      : `${h.name} chooses an item.`;
+    if (visit.phaseTick >= 8) {
+      visit.phase = visit.sellQueue.length > 0 ? "sell" : "buy";
+      visit.phaseTick = 0;
+      visit.sellingId = visit.sellQueue[0] ?? null;
+    }
+    return;
+  }
+  if (visit.phase === "sell") {
+    if (visit.sellQueue.length === 0) {
+      visit.sellingId = null;
+      visit.phase = visit.selectedId ? "buy" : "leave";
+      visit.phaseTick = 0;
+      return;
+    }
+    if (visit.sellingId == null) visit.sellingId = visit.sellQueue[0]!;
+    const itemId = visit.sellingId;
+    const item = getCatalog().itemById.get(itemId);
+    if (visit.phaseTick === 1) {
+      visit.caption = `${h.name} offers ${plainName(item?.name ?? "goods")} to ${visit.npc}.`;
+    }
+    if (visit.phaseTick === 3) {
+      if (visit.sellQueue[0] === itemId) visit.sellQueue.shift();
+      const earned = sellOne(h, itemId);
+      if (earned > 0) {
+        visit.soldCount += 1;
+        cue(sim, "gold");
+        visit.caption = `${h.name} sells ${plainName(item?.name ?? "goods")} for ${earned} gold.`;
+        pushLog(sim, `${h.name} sells ${plainName(item?.name ?? "goods")} to ${visit.npc}.`);
+      }
+      if (visit.selectedId) {
+        const wanted = getCatalog().itemById.get(visit.selectedId);
+        if (wanted && h.gold >= shopPrice(wanted) && canCarryItem(h, wanted.id)) visit.sellQueue = [];
+      }
+    }
+    if (visit.phaseTick >= 5) {
+      visit.sellingId = visit.sellQueue[0] ?? null;
+      visit.phaseTick = 0;
+      if (visit.sellQueue.length === 0) {
+        visit.phase = visit.selectedId ? "buy" : "leave";
+      }
+    }
+    return;
+  }
+  if (visit.phase === "buy") {
+    const item = getCatalog().itemById.get(visit.selectedId ?? -1);
+    if (visit.phaseTick === 1 && item) {
+      visit.caption = `${h.name} pays ${visit.npc} for ${plainName(item.name)}.`;
+    }
+    if (visit.phaseTick === 3 && item) {
+      if (buyItem(h, item)) {
+        visit.boughtId = item.id;
+        if (visit.neededSell) sim.shopSellBuys += 1;
+        else sim.shopBuys += 1;
+        cue(sim, "gold");
+        cue(sim, "loot");
+        visit.caption = `${h.name} buys ${plainName(item.name)} for ${shopPrice(item)} gold.`;
+        pushLog(sim, `${h.name} buys ${plainName(item.name)} from ${visit.npc}.`);
+      } else {
+        visit.caption = `${h.name} cannot buy ${plainName(item.name)} yet.`;
+      }
+    }
+    if (visit.phaseTick >= 6 && item?.kind === "potion" && keptPotionCount(h) < 3 && h.gold >= shopPrice(item) && canCarryItem(h, item.id)) {
+      if (buyItem(h, item)) {
+        visit.boughtId = item.id;
+        sim.shopBuys += 1;
+        cue(sim, "gold");
+        visit.caption = `${h.name} buys another ${plainName(item.name)} for ${shopPrice(item)} gold.`;
+        pushLog(sim, `${h.name} buys ${plainName(item.name)} from ${visit.npc}.`);
+      }
+    }
+    if (visit.phaseTick >= 10) {
+      visit.phase = "leave";
+      visit.phaseTick = 0;
+      visit.caption = `${h.name} leaves the ${visit.title.toLowerCase()}.`;
+    }
+    return;
+  }
+  if (visit.phase === "leave") {
+    if (walkShop(sim, visit.exitX, visit.exitY) || visit.phaseTick > 32) {
+      pushLog(sim, `${h.name} leaves the ${visit.title.toLowerCase()} and walks on.`);
+      finishShopVisit(sim);
+    }
+  }
 }
 
 function visitHouse(sim: Sim): boolean {
@@ -1282,20 +1534,23 @@ export function stepSim(sim: Sim): void {
   else if (sim.mode === "returning") returning(sim);
   else if (sim.mode === "village") {
     villageTurn(sim);
-    const village = villageAt(sim.world, h.x, h.y) ?? nearestVillage(sim.world, h.x, h.y);
-    const houses = housesOf(village);
-    const house = houses[(h.villageVisits + sim.world.seed) % Math.max(1, houses.length)];
-    if (house && h.villageVisits % 3 === 0) {
-      sim.houseTarget = {
-        x: house.doorX,
-        y: house.doorY === house.y ? house.y + 1 : house.y + house.h - 2,
-      };
-      sim.houseUntil = 0;
-      sim.enteredHouse = false;
-    } else {
-      sim.houseTarget = null;
+    if (!sim.shopVisit) {
+      const village = villageAt(sim.world, h.x, h.y) ?? nearestVillage(sim.world, h.x, h.y);
+      const houses = housesOf(village);
+      const house = houses[(h.villageVisits + sim.world.seed) % Math.max(1, houses.length)];
+      if (house && h.villageVisits % 3 === 0) {
+        sim.houseTarget = {
+          x: house.doorX,
+          y: house.doorY === house.y ? house.y + 1 : house.y + house.h - 2,
+        };
+        sim.houseUntil = 0;
+        sim.enteredHouse = false;
+      } else {
+        sim.houseTarget = null;
+      }
     }
   }
+  else if (sim.mode === "shop") shopTurn(sim);
   else explore(sim);
   chaseSeenHero(sim);
   engageAdjacent(sim);
@@ -1325,10 +1580,12 @@ export function modeLabel(mode: CombatMode): string {
   if (mode === "turns") return "Turn-based battle";
   if (mode === "returning") return "Returning";
   if (mode === "village") return "In the village";
+  if (mode === "shop") return "Shopping";
   return "Wandering";
 }
 
 export function placeLabel(sim: Sim): string {
+  if (sim.shopVisit && isInsideHouse(sim.world, hero(sim).x, hero(sim).y)) return sim.shopVisit.title;
   if (isInsideHouse(sim.world, hero(sim).x, hero(sim).y)) return "Inside a house";
   const village = villageAt(sim.world, hero(sim).x, hero(sim).y);
   if (village) return regionAt(village.x, village.y).villageName;
