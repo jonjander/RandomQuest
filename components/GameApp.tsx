@@ -428,7 +428,7 @@ function Watch({ save }: { save: SaveBlob }) {
   const panelLabel = PANELS.find((entry) => entry.id === panel)?.label ?? "";
 
   return (
-    <main className="game" data-inside={inside ? "yes" : "no"} data-place={place} data-mode={mode}>
+    <main className="game" data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-mode={mode}>
       <div className="stage-full" ref={stageRef}>
         <canvas ref={canvasRef} className="world-canvas" width={1280} height={800} aria-label="World map" />
       </div>

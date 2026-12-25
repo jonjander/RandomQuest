@@ -1,6 +1,8 @@
 import { getCatalog } from "./catalog";
 import { rngFrom } from "./rng";
 import { plainName, RARITY_SV } from "./names";
+import { isWildNpcName, regionNpc, wildNpcByName } from "./npcs";
+import { nextRegion, regionIndexAt, REGIONS } from "./regions";
 import { VILLAGE_X, VILLAGE_Y, findNearestWalkable, nearestVillage, villageDistance, walkable, type WorldMap } from "./world";
 import type { Hero, Quest, SaveBlob } from "./types";
 import type { MonsterActor } from "./sim";
@@ -32,18 +34,35 @@ function rewardFor(hero: Hero, seed: number, salt: string): Pick<Quest, "rewardK
   return { rewardKind: "money", rewardItemId: null, rewardGold: 18 + hero.level * 8 };
 }
 
-function placeCache(world: WorldMap, seed: number, salt: string, hx = VILLAGE_X, hy = VILLAGE_Y): { x: number; y: number } {
+function placeCache(world: WorldMap, seed: number, salt: string, hx = VILLAGE_X, hy = VILLAGE_Y, far = false): { x: number; y: number } {
   const rng = rngFrom(seed, salt);
   const origin = nearestVillage(world, hx, hy);
-  for (let attempt = 0; attempt < 80; attempt++) {
-    const x = origin.x + Math.floor(rng() * 73) - 36;
-    const y = origin.y + Math.floor(rng() * 73) - 36;
+  const region = regionIndexAt(hx, hy);
+  const onward = nextRegion(region);
+  const minDist = far ? 28 : 22;
+  const maxDist = far ? 64 : 48;
+  for (let attempt = 0; attempt < 120; attempt++) {
+    let x: number;
+    let y: number;
+    if (onward) {
+      const reach = far ? 18 : 10;
+      x = origin.x + minDist + Math.floor(rng() * (maxDist - minDist + reach));
+      y = origin.y + Math.floor(rng() * 29) - 14;
+      if (far && rng() > 0.45) {
+        x = onward.villageX + Math.floor(rng() * 21) - 10;
+        y = onward.villageY + Math.floor(rng() * 21) - 10;
+      }
+    } else {
+      x = origin.x - minDist - Math.floor(rng() * (maxDist - minDist + 8));
+      y = origin.y + Math.floor(rng() * 29) - 14;
+    }
     const dist = villageDistance(world, x, y);
-    if (dist < 20 || dist > 36) continue;
+    if (dist < minDist || dist > maxDist + 20) continue;
     if (!walkable(world, x, y)) continue;
     return { x, y };
   }
-  return findNearestWalkable(world, origin.x + 10, origin.y);
+  const fallback = onward ?? REGIONS[region]!;
+  return findNearestWalkable(world, fallback.villageX + 12, fallback.villageY);
 }
 
 export function ensureQuests(save: SaveBlob): Quest[] {
@@ -90,7 +109,7 @@ export function offerQuests(save: SaveBlob, world: WorldMap, monsters: MonsterAc
       const pool = catalog.items.filter((item) => item.kind !== "weapon" && item.level <= save.hero.level + 3);
       const item = pool[(save.worldSeed + guard * 17) % Math.max(1, pool.length)] ?? catalog.items[10]!;
       if (quests.some((quest) => quest.kind === "fetch" && quest.targetId === item.id)) continue;
-      const cache = placeCache(world, save.worldSeed, id, save.hero.x, save.hero.y);
+      const cache = placeCache(world, save.worldSeed, id, save.hero.x, save.hero.y, false);
       quests.push({
         id,
         npc: npc.name,
@@ -141,7 +160,9 @@ export function noteFetch(save: SaveBlob, x: number, y: number): string[] {
     quest.progress = quest.needed;
     quest.complete = true;
     lines.push(`${hero.name} finds ${plainName(quest.targetName)}.`);
-    lines.push(`The search is done. ${quest.npc} is waiting in the village.`);
+    lines.push(isWildNpcName(quest.npc)
+      ? `The search is done. ${quest.npc} is waiting on the wild road.`
+      : `The search is done. ${quest.npc} is waiting in the village.`);
   }
   return lines;
 }
@@ -159,7 +180,7 @@ export function turnInQuests(save: SaveBlob): string[] {
   const lines: string[] = [];
   const kept: Quest[] = [];
   for (const quest of ensureQuests(save)) {
-    if (!quest.complete) {
+    if (!quest.complete || isWildNpcName(quest.npc)) {
       kept.push(quest);
       continue;
     }
@@ -200,7 +221,106 @@ export function activeKillTarget(save: SaveBlob): number | null {
 }
 
 export function activeFetchCache(save: SaveBlob): { x: number; y: number } | null {
-  const quest = ensureQuests(save).find((entry) => entry.kind === "fetch" && !entry.complete && entry.cacheX !== null && entry.cacheY !== null);
-  if (!quest || quest.cacheX === null || quest.cacheY === null) return null;
-  return { x: quest.cacheX, y: quest.cacheY };
+  const hero = save.hero;
+  let best: { x: number; y: number } | null = null;
+  let bestDist = Infinity;
+  for (const quest of ensureQuests(save)) {
+    if (quest.kind !== "fetch" || quest.complete || quest.cacheX === null || quest.cacheY === null) continue;
+    const dist = Math.abs(quest.cacheX - hero.x) + Math.abs(quest.cacheY - hero.y);
+    if (dist >= bestDist) continue;
+    best = { x: quest.cacheX, y: quest.cacheY };
+    bestDist = dist;
+  }
+  return best;
+}
+
+export function offerWildQuest(save: SaveBlob, world: WorldMap, monsters: MonsterActor[], npcName: string): string[] {
+  const quests = ensureQuests(save);
+  if (quests.length >= MAX_QUESTS) return [];
+  if (quests.some((quest) => quest.npc === npcName && !quest.complete)) return [];
+  const npc = wildNpcByName(world, npcName) ?? regionNpc(world, regionIndexAt(save.hero.x, save.hero.y));
+  const catalog = getCatalog();
+  const id = `w${save.worldSeed}-${save.questsDone}-${npc.id}-${quests.length}`;
+  const reward = rewardFor(save.hero, save.worldSeed, id);
+  if (npc.kind === "kill") {
+    const living = monsters.filter((actor) => actor.alive);
+    const actor = living[(save.questsDone! + npc.region) % Math.max(1, living.length)];
+    if (!actor) return [];
+    const monster = catalog.monsterById.get(actor.defId);
+    if (!monster || monster.level > save.hero.level + 4) return [];
+    const needed = 1 + (npc.region % 2);
+    quests.push({
+      id,
+      npc: npc.name,
+      kind: "kill",
+      title: `Slay ${needed}x ${monster.name}`,
+      targetId: monster.id,
+      targetName: monster.name,
+      needed,
+      progress: 0,
+      ...reward,
+      cacheX: null,
+      cacheY: null,
+      complete: false,
+    });
+    return [`${npc.name} asks for a hunt against ${plainName(monster.name)}.`];
+  }
+  const pool = catalog.items.filter((item) => item.kind !== "weapon" && item.level <= save.hero.level + 4);
+  const item = pool[(save.worldSeed + npc.region * 13) % Math.max(1, pool.length)] ?? catalog.items[10]!;
+  const cache = placeCache(world, save.worldSeed, id, npc.x, npc.y, true);
+  quests.push({
+    id,
+    npc: npc.name,
+    kind: "fetch",
+    title: `Find ${plainName(item.name)}`,
+    targetId: item.id,
+    targetName: plainName(item.name),
+    needed: 1,
+    progress: 0,
+    ...reward,
+    cacheX: cache.x,
+    cacheY: cache.y,
+    complete: false,
+  });
+  return [`${npc.name} asks for ${plainName(item.name)} to be found farther along the road.`];
+}
+
+export function readyWildTurnIn(save: SaveBlob): Quest | null {
+  return ensureQuests(save).find((quest) => quest.complete && isWildNpcName(quest.npc)) ?? null;
+}
+
+export function readyVillageTurnIn(save: SaveBlob): boolean {
+  return ensureQuests(save).some((quest) => quest.complete && !isWildNpcName(quest.npc));
+}
+
+export function turnInWildQuests(save: SaveBlob, npcName: string): string[] {
+  const catalog = getCatalog();
+  const lines: string[] = [];
+  const kept: Quest[] = [];
+  for (const quest of ensureQuests(save)) {
+    if (!quest.complete || quest.npc !== npcName) {
+      kept.push(quest);
+      continue;
+    }
+    if (quest.kind === "fetch") {
+      const slot = save.hero.inventory.find((entry) => entry.itemId === quest.targetId);
+      if (slot) {
+        slot.qty -= 1;
+        if (slot.qty <= 0) save.hero.inventory = save.hero.inventory.filter((entry) => entry.qty > 0);
+      }
+    }
+    if (quest.rewardKind === "money") {
+      save.hero.gold += quest.rewardGold;
+      lines.push(`${quest.npc} thanks ${save.hero.name} with a purse of gold.`);
+    } else if (quest.rewardItemId) {
+      const item = catalog.itemById.get(quest.rewardItemId);
+      const rewardSlot = save.hero.inventory.find((entry) => entry.itemId === quest.rewardItemId);
+      if (rewardSlot) rewardSlot.qty += 1;
+      else save.hero.inventory.push({ itemId: quest.rewardItemId, qty: 1 });
+      lines.push(`${quest.npc} gives ${save.hero.name} ${plainName(item?.name ?? "a gift")}.`);
+    }
+    save.questsDone = (save.questsDone ?? 0) + 1;
+  }
+  save.quests = kept;
+  return lines;
 }

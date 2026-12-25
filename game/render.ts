@@ -1,5 +1,7 @@
 import { getCatalog } from "./catalog";
 import { isExplored, type FogMap } from "./fog";
+import { wildNpcs } from "./npcs";
+import { regionByVillageId } from "./regions";
 import { valueNoise } from "./rng";
 import {
   TILE,
@@ -988,6 +990,53 @@ function drawHero(ctx: CanvasRenderingContext2D, sim: Sim, x: number, y: number)
   blit(ctx, x, y - 2 + pose.bob, pose.rows, HERO_PAL, pose.flip);
 }
 
+function drawNpc(ctx: CanvasRenderingContext2D, x: number, y: number, cloak: string, hood: string): void {
+  rect(ctx, x + 3, y + 13, 10, 3, "rgba(16,12,8,0.28)");
+  rect(ctx, x + 5, y + 2, 6, 5, "#e6c8a0");
+  rect(ctx, x + 4, y + 1, 8, 3, hood);
+  px(ctx, x + 6, y + 4, "#1a120c");
+  px(ctx, x + 9, y + 4, "#1a120c");
+  rect(ctx, x + 4, y + 7, 8, 6, cloak);
+  rect(ctx, x + 3, y + 8, 2, 4, cloak);
+  rect(ctx, x + 11, y + 8, 2, 4, cloak);
+  rect(ctx, x + 5, y + 13, 2, 3, "#2a2218");
+  rect(ctx, x + 9, y + 13, 2, 3, "#2a2218");
+  rect(ctx, x + 12, y + 6, 2, 8, "#c4a060");
+}
+
+function drawVillageMark(ctx: CanvasRenderingContext2D, sx: number, sy: number, villageId: number): void {
+  if (villageId === 0) {
+    drawWell(ctx, sx, sy);
+    return;
+  }
+  if (villageId === 1) {
+    rect(ctx, sx + 7, sy + 2, 2, 12, "#5a3a22");
+    rect(ctx, sx + 4, sy + 3, 8, 3, "#3d6a38");
+    px(ctx, sx + 8, sy + 1, "#c4a060");
+    return;
+  }
+  if (villageId === 2) {
+    rect(ctx, sx + 3, sy + 10, 10, 3, "#6a5a32");
+    rect(ctx, sx + 5, sy + 4, 2, 8, "#8fbf4a");
+    rect(ctx, sx + 9, sy + 3, 2, 9, "#6aaa52");
+    return;
+  }
+  if (villageId === 3) {
+    rect(ctx, sx + 4, sy + 8, 8, 6, "#6d7380");
+    rect(ctx, sx + 6, sy + 3, 4, 6, "#9aa3b0");
+    px(ctx, sx + 8, sy + 2, "#c5ced8");
+    return;
+  }
+  if (villageId === 4) {
+    rect(ctx, sx + 5, sy + 6, 6, 8, "#d5d2c8");
+    rect(ctx, sx + 4, sy + 4, 8, 3, "#8aa0b8");
+    px(ctx, sx + 8, sy + 2, "#f0e2b0");
+    return;
+  }
+  rect(ctx, sx + 3, sy + 9, 10, 5, "#c2a15a");
+  rect(ctx, sx + 6, sy + 4, 4, 6, "#8a3028");
+}
+
 function drawMonster(ctx: CanvasRenderingContext2D, x: number, y: number, elite: boolean, magic: boolean, name: string): void {
   rect(ctx, x + 1, y + 2, 15, 14, "rgba(18, 12, 8, 0.55)");
   rect(ctx, x + 2, y + 13, 12, 3, "rgba(16,12,8,0.28)");
@@ -1176,7 +1225,19 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
         rect(ctx, sx, sy, TILE, TILE, FOG);
         continue;
       }
-      drawGround(ctx, sim.world, tileAt(sim.world, x, y), sx, sy, x, y, sim.tick);
+      const groundTile = tileAt(sim.world, x, y);
+      const groundVillage = villageAt(sim.world, x, y);
+      if (groundVillage && groundTile === 10) {
+        const region = regionByVillageId(groundVillage.id);
+        if (region.biome === "forest") drawGrass(ctx, sx, sy, sim.world.seed, x, y, "#243e28", "#355c34", "#4a7a42");
+        else if (region.biome === "swamp") drawSwamp(ctx, sx, sy, sim.world.seed, x, y);
+        else if (region.biome === "mountain") drawSand(ctx, sx, sy, sim.world.seed, x, y);
+        else if (region.biome === "tundra") drawSnow(ctx, sx, sy, sim.world.seed, x, y);
+        else if (region.biome === "desert") drawSand(ctx, sx, sy, sim.world.seed, x, y);
+        else drawGround(ctx, sim.world, groundTile, sx, sy, x, y, sim.tick);
+      } else {
+        drawGround(ctx, sim.world, groundTile, sx, sy, x, y, sim.tick);
+      }
       blendGroundEdges(ctx, sim.world, sim.explored, x, y, sx, sy);
       drawDock(ctx, sim.world, sim.explored, x, y, sx, sy);
       drawProp(ctx, sim.world, sim.explored, x, y, sx, sy);
@@ -1202,10 +1263,13 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
         drawDoor(ctx, sx, sy, sim.world.seed, x, y, timber);
       }
       const village = villageAt(sim.world, x, y);
-      if (village && tile === 10 && (y === village.y - 2 || y === village.y + 1) && x !== village.x && x > village.x - 8 && x < village.x + 8) drawFence(ctx, sx, sy);
-      if (village && tile === 6 && (x === village.x - 5 || x === village.x + 5) && (y === village.y - 3 || y === village.y + 2)) drawBarrel(ctx, sx, sy);
+      if (village && village.id === 0 && tile === 10 && (y === village.y - 2 || y === village.y + 1) && x !== village.x && x > village.x - 8 && x < village.x + 8) drawFence(ctx, sx, sy);
+      if (village && village.id !== 2 && tile === 6 && (x === village.x - 5 || x === village.x + 5) && (y === village.y - 3 || y === village.y + 2)) drawBarrel(ctx, sx, sy);
       if (village && tile === 6 && (x === village.x - 3 || x === village.x + 3) && y === village.y) drawCrate(ctx, sx, sy);
-      if (village && x === village.x && y === village.y - 1) drawWell(ctx, sx, sy);
+      if (village && x === village.x && y === village.y - 1) drawVillageMark(ctx, sx, sy, village.id);
+      if (village && village.id === 1 && tile === 10 && (x === village.x - 6 || x === village.x + 6) && y === village.y) {
+        rect(ctx, sx + 7, sy + 4, 2, 10, "#5a3a22");
+      }
     }
   }
 
@@ -1217,6 +1281,18 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
   type Piece = { depth: number; draw: () => void };
   const pieces: Piece[] = [];
   const layerActors: Array<{ x: number; y: number }> = [{ x: hero.x, y: hero.y }];
+
+  for (const npc of wildNpcs(sim.world)) {
+    if (!isExplored(sim.explored, npc.x, npc.y)) continue;
+    const sx = npc.x * TILE - camX;
+    const sy = npc.y * TILE - camY;
+    if (sx < -TILE || sy < -TILE || sx > worldViewW + TILE || sy > worldViewH + TILE) continue;
+    layerActors.push({ x: npc.x, y: npc.y });
+    pieces.push({
+      depth: npc.y + 0.3,
+      draw: () => drawNpc(ctx, sx, sy, npc.cloak, npc.hood),
+    });
+  }
 
   for (const actor of sim.monsters) {
     if (!actor.alive || !isExplored(sim.explored, actor.x, actor.y)) continue;
@@ -1722,6 +1798,14 @@ export function drawMinimap(
       if (isExplored(explored, wx, wy) && tile === 6) color = "#b0aaa0";
       rect(ctx, x * scale, y * scale, scale, scale, color);
     }
+  }
+  ctx.fillStyle = "#e0b85a";
+  for (const npc of wildNpcs(world)) {
+    if (!isExplored(explored, npc.x, npc.y)) continue;
+    const nx = npc.x - x0;
+    const ny = npc.y - y0;
+    if (nx < 0 || ny < 0 || nx >= span || ny >= span) continue;
+    ctx.fillRect(nx * scale, ny * scale, 2, 2);
   }
   ctx.fillStyle = "#f0e2b0";
   for (const actor of monsters) {

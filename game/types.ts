@@ -142,6 +142,8 @@ export type SaveBlob = {
   quests?: Quest[];
   questsDone?: number;
   foundVillages?: Array<{ x: number; y: number }>;
+  pathStep?: number;
+  metNpcs?: string[];
 };
 
 export type CombatMode = "explore" | "direct" | "turns" | "returning" | "village";

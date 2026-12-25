@@ -1,7 +1,9 @@
 import { createSave, emptyAttributes } from "../game/hero";
 import { countExplored, emptyExplored, revealAround } from "../game/fog";
 import { createSim, stepSim } from "../game/sim";
-import { generateWorld, hasTree, stepToward, villageDistance, VILLAGE_X, VILLAGE_Y } from "../game/world";
+import { astarPath, astarStep as stepToward } from "../game/path";
+import { generateWorld, hasTree, villageDistance, VILLAGE_X, VILLAGE_Y, walkable } from "../game/world";
+import { regionIndexAt } from "../game/regions";
 import { rngFrom } from "../game/rng";
 
 const SEEDS = [424242, 7, 99, 123456, 2026];
@@ -41,19 +43,35 @@ function smartRun(seed: number, ticks: number) {
   let leftAt = -1;
   let exploredAt200 = 0;
   let exploredAt800 = 0;
+  let maxDist = 0;
+  let maxRegion = 0;
+  let metWild = false;
+  let randomStep = false;
   for (let i = 1; i <= ticks; i++) {
+    const before = { x: sim.save.hero.x, y: sim.save.hero.y };
     stepSim(sim);
     const hero = sim.save.hero;
+    const step = Math.abs(hero.x - before.x) + Math.abs(hero.y - before.y);
+    if (step > 1) randomStep = true;
     if (hasTree(sim.world, hero.x, hero.y)) throw new Error(`hero stood on a tree on seed ${seed}`);
     if (villageDistance(sim.world, hero.x, hero.y) > 16) {
       leftVillage = true;
       if (leftAt < 0) leftAt = i;
     }
+    maxDist = Math.max(maxDist, Math.abs(hero.x - VILLAGE_X) + Math.abs(hero.y - VILLAGE_Y));
+    maxRegion = Math.max(maxRegion, regionIndexAt(hero.x, hero.y));
+    if ((sim.save.metNpcs ?? []).length > 0) metWild = true;
     if (hero.kills > 0) fought = true;
     if (leftVillage && hero.villageVisits > 1 && (sim.save.foundVillages ?? []).some((village) => village.x === hero.x && village.y === hero.y)) returned = true;
     if (hero.hp < 1) throw new Error(`hero died on seed ${seed}`);
     if (i === 200) exploredAt200 = countExplored(sim.explored);
     if (i === 800) exploredAt800 = countExplored(sim.explored);
+  }
+  const world = generateWorld(seed);
+  const path = astarPath(world, VILLAGE_X, VILLAGE_Y, VILLAGE_X + 8, VILLAGE_Y);
+  if (!path || path.length < 1) throw new Error(`seed ${seed} A* found no path on open ground`);
+  for (const cell of path) {
+    if (!walkable(world, cell.x, cell.y)) throw new Error(`seed ${seed} A* stepped onto blocked ground`);
   }
   return {
     seed,
@@ -67,6 +85,11 @@ function smartRun(seed: number, ticks: number) {
     leftAt,
     exploredAt200,
     exploredAt800,
+    maxDist,
+    maxRegion,
+    metWild,
+    randomStep,
+    metNpcs: sim.save.metNpcs ?? [],
   };
 }
 
@@ -88,5 +111,17 @@ for (const row of rows) {
   }
   if (row.exploredAt800 <= row.exploredAt200) {
     throw new Error(`seed ${row.seed} explored area stopped growing`);
+  }
+  if (row.randomStep) {
+    throw new Error(`seed ${row.seed} moved more than one tile in a tick`);
+  }
+  if (!row.metWild) {
+    throw new Error(`seed ${row.seed} never met a wilderness NPC`);
+  }
+  if (row.maxDist < 40) {
+    throw new Error(`seed ${row.seed} stayed too close to the start`);
+  }
+  if (row.maxRegion < 1) {
+    throw new Error(`seed ${row.seed} never reached a second region`);
   }
 }
