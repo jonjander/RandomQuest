@@ -1,4 +1,6 @@
+import { getCatalog } from "../game/catalog";
 import { createSave, emptyAttributes } from "../game/hero";
+import { shopPrice } from "../game/shops";
 import { createSim, stepSim } from "../game/sim";
 import { housesOf, pathVillages, villageAt } from "../game/world";
 
@@ -37,7 +39,15 @@ for (let i = 0; i < 12000; i++) {
   visited.add(visit.shop);
   if (visit.phase === "browse") sawBrowse = true;
   if (visit.phase === "select") sawSelect = true;
-  if (visit.phase === "sell") sawSell = true;
+  if (visit.phase === "sell") {
+    sawSell = true;
+    if (visit.neededSell && visit.selectedId) {
+      const chosen = getCatalog().itemById.get(visit.selectedId);
+      if (chosen && sim.save.hero.gold >= shopPrice(chosen)) {
+        throw new Error(`sold to raise gold with ${sim.save.hero.gold} gold for a ${shopPrice(chosen)} gold item`);
+      }
+    }
+  }
   if (visit.boughtId && visit.neededSell) sawSellThenBuy = true;
   if (visit.boughtId && !visit.neededSell) sawBuy = true;
 }

@@ -1174,14 +1174,14 @@ function planShopTrade(sim: Sim): void {
   visit.selectedId = wanted?.id ?? null;
   visit.neededSell = false;
   if (wanted) {
-    const copies = wanted.kind === "potion" ? Math.max(1, 3 - keptPotionCount(h)) : 1;
-    const queue = sellQueueFor(sim.save, wanted, copies);
-    const price = shopPrice(wanted) * copies;
-    const canAfford = h.gold >= shopPrice(wanted) || goldAfterSelling(sim.save) >= shopPrice(wanted);
+    const price = shopPrice(wanted);
+    const goldShort = h.gold < price;
+    const queue = goldShort || !canCarryItem(h, wanted.id) ? sellQueueFor(sim.save, wanted, 1) : [];
+    const canAfford = h.gold >= price || goldAfterSelling(sim.save) >= price;
     const canHold = canCarryItem(h, wanted.id) || queue.length > 0;
     if (canAfford && canHold) {
       visit.sellQueue = queue;
-      visit.neededSell = queue.length > 0 && h.gold < price;
+      visit.neededSell = goldShort && queue.length > 0;
       visit.trade = visit.neededSell ? "sell-then-buy" : "buy";
       visit.caption = visit.neededSell
         ? `${h.name} chooses ${plainName(wanted.name)} and needs more gold.`
@@ -1290,6 +1290,16 @@ function shopTurn(sim: Sim): void {
     return;
   }
   if (visit.phase === "sell") {
+    if (visit.selectedId && visit.neededSell) {
+      const wanted = getCatalog().itemById.get(visit.selectedId);
+      if (wanted && h.gold >= shopPrice(wanted) && canCarryItem(h, wanted.id)) {
+        visit.sellQueue = [];
+        visit.sellingId = null;
+        visit.phase = "buy";
+        visit.phaseTick = 0;
+        return;
+      }
+    }
     if (visit.sellQueue.length === 0) {
       visit.sellingId = null;
       visit.phase = visit.selectedId ? "buy" : "leave";
@@ -1313,7 +1323,13 @@ function shopTurn(sim: Sim): void {
       }
       if (visit.selectedId) {
         const wanted = getCatalog().itemById.get(visit.selectedId);
-        if (wanted && h.gold >= shopPrice(wanted) && canCarryItem(h, wanted.id)) visit.sellQueue = [];
+        if (wanted && h.gold >= shopPrice(wanted) && canCarryItem(h, wanted.id)) {
+          visit.sellQueue = [];
+          visit.sellingId = null;
+          visit.phase = "buy";
+          visit.phaseTick = 0;
+          return;
+        }
       }
     }
     if (visit.phaseTick >= 5) {

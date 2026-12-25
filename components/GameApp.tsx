@@ -273,7 +273,7 @@ function ShopScreen({ visit, gold }: { visit: ShopVisit; gold: number }) {
             {visit.phase === "sell" && chosen && selling && chosen.id !== selling.id ? (
               <div className="shop-pending">
                 <ShopWare key={chosen.id} item={chosen} mark="chosen" />
-                <span>Still chosen: {plainName(chosen.name)} · needs {shopPrice(chosen)} gold · has {gold}</span>
+                <span>Still chosen: {plainName(chosen.name)}{gold < shopPrice(chosen) ? ` · needs ${shopPrice(chosen)} gold · has ${gold}` : ` · purse ${gold} gold`}</span>
               </div>
             ) : null}
           </div>
