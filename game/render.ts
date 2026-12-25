@@ -1299,6 +1299,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
   drawHeroFx(ctx, sim, hero.x * TILE - camX, hero.y * TILE - camY);
   const foe = combatFoe(sim);
   if (foe) drawFoeFx(ctx, sim, foe.x * TILE - camX, foe.y * TILE - camY);
+  drawCombatLifeBars(ctx, sim, camX, camY);
   ctx.restore();
 }
 
@@ -1308,6 +1309,60 @@ function combatFoe(sim: Sim): { x: number; y: number; key: string } | null {
   const actor = sim.monsters.find((entry) => entry.key === key);
   if (!actor) return null;
   return { x: actor.x, y: actor.y, key: actor.key };
+}
+
+function inBattle(sim: Sim): boolean {
+  return sim.mode === "direct" || sim.mode === "turns";
+}
+
+function lifeFill(ratio: number, who: "hero" | "foe"): string {
+  if (ratio <= 0.28) return "#d04040";
+  if (ratio <= 0.55) return "#e0b040";
+  return who === "hero" ? "#4caf62" : "#d06048";
+}
+
+function drawLifeBar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  top: number,
+  hp: number,
+  maxHp: number,
+  who: "hero" | "foe",
+): void {
+  const width = 16;
+  const inner = width - 2;
+  const ratio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+  const filled = hp <= 0 ? 0 : Math.max(1, Math.round(inner * ratio));
+  const x = Math.round(cx - width / 2);
+  const y = Math.round(top);
+  rect(ctx, x, y, width, 4, "#1a120c");
+  rect(ctx, x + 1, y + 1, inner, 2, "#2a1810");
+  if (filled > 0) rect(ctx, x + 1, y + 1, filled, 2, lifeFill(ratio, who));
+}
+
+function drawCombatLifeBars(
+  ctx: CanvasRenderingContext2D,
+  sim: Sim,
+  camX: number,
+  camY: number,
+): void {
+  if (!inBattle(sim)) return;
+  const hero = sim.save.hero;
+  const heroFlash = combatFlash(sim, "hero");
+  const pose = heroSprite(sim);
+  const hx = hero.x * TILE - camX + (heroFlash ? -2 : 0);
+  const hy = hero.y * TILE - camY;
+  drawLifeBar(ctx, hx + 8, hy - 8 + pose.bob, hero.hp, hero.maxHp, "hero");
+
+  const foe = combatFoe(sim);
+  if (!foe) return;
+  const actor = sim.monsters.find((entry) => entry.key === foe.key);
+  if (!actor || !actor.alive) return;
+  const def = getCatalog().monsterById.get(actor.defId);
+  const foeFlash = combatFlash(sim, "foe", actor.key);
+  const fx = actor.x * TILE - camX + (foeFlash ? 2 : 0);
+  const fy = actor.y * TILE - camY;
+  drawLifeBar(ctx, fx + 8, fy - 6, actor.hp, Math.max(1, def?.hp ?? actor.hp), "foe");
 }
 
 function combatFlash(sim: Sim, who: "hero" | "foe", key?: string): boolean {
