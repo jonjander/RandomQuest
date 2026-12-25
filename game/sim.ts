@@ -952,6 +952,8 @@ function resolveDirect(sim: Sim): void {
   const h = hero(sim);
   if (!adjacent(h, actor)) {
     const step = stepToward(sim.world, h.x, h.y, actor.x, actor.y);
+    sim.lastDx = step.x - h.x;
+    sim.lastDy = step.y - h.y;
     h.x = step.x;
     h.y = step.y;
     return;
@@ -1227,6 +1229,8 @@ function returning(sim: Sim): void {
 
 export function stepSim(sim: Sim): void {
   sim.tick += 1;
+  const fromX = hero(sim).x;
+  const fromY = hero(sim).y;
   refreshMonsters(sim);
   keepMonstersWild(sim.world, sim.monsters);
   for (const actor of sim.monsters) {
@@ -1273,6 +1277,13 @@ export function stepSim(sim: Sim): void {
     sim.battle = null;
   }
   h.mp = Math.min(h.maxMp, h.mp + (sim.tick % 4 === 0 ? 1 : 0));
+  if (h.x === fromX && h.y === fromY) {
+    sim.lastDx = 0;
+    sim.lastDy = 0;
+  } else if (sim.lastDx === 0 && sim.lastDy === 0) {
+    sim.lastDx = h.x - fromX;
+    sim.lastDy = h.y - fromY;
+  }
 }
 
 export function modeLabel(mode: CombatMode): string {

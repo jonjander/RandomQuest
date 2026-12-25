@@ -1,7 +1,7 @@
 import { createSave, emptyAttributes } from "../game/hero";
 import { countExplored, emptyExplored, revealAround } from "../game/fog";
 import { createSim, stepSim } from "../game/sim";
-import { generateWorld, stepToward, villageDistance, VILLAGE_X, VILLAGE_Y } from "../game/world";
+import { generateWorld, hasTree, stepToward, villageDistance, VILLAGE_X, VILLAGE_Y } from "../game/world";
 import { rngFrom } from "../game/rng";
 
 const SEEDS = [424242, 7, 99, 123456, 2026];
@@ -44,6 +44,7 @@ function smartRun(seed: number, ticks: number) {
   for (let i = 1; i <= ticks; i++) {
     stepSim(sim);
     const hero = sim.save.hero;
+    if (hasTree(sim.world, hero.x, hero.y)) throw new Error(`hero stood on a tree on seed ${seed}`);
     if (villageDistance(sim.world, hero.x, hero.y) > 16) {
       leftVillage = true;
       if (leftAt < 0) leftAt = i;

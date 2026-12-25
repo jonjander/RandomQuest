@@ -218,7 +218,8 @@ export function tileAt(world: WorldMap, x: number, y: number): TileId {
 
 export function walkable(world: WorldMap, x: number, y: number): boolean {
   const tile = tileAt(world, x, y);
-  return tile !== 5 && tile !== 7;
+  if (tile === 5 || tile === 7) return false;
+  return !hasTree(world, x, y);
 }
 
 export function houseAt(world: WorldMap, x: number, y: number): House | null {

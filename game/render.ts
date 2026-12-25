@@ -43,11 +43,19 @@ function hash(seed: number, x: number, y: number): number {
   return Math.abs((x * 374761 + y * 668265 + seed * 127) | 0);
 }
 
-function blit(ctx: CanvasRenderingContext2D, sx: number, sy: number, rows: string[], palette: Record<string, string>): void {
+function blit(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  rows: string[],
+  palette: Record<string, string>,
+  flip = false,
+): void {
   for (let y = 0; y < rows.length; y++) {
     const row = rows[y]!;
     for (let x = 0; x < row.length; x++) {
-      const color = palette[row[x]!];
+      const src = flip ? row.length - 1 - x : x;
+      const color = palette[row[src]!];
       if (color) px(ctx, sx + x, sy + y, color);
     }
   }
@@ -771,23 +779,175 @@ function drawDock(
   px(ctx, sx + 7, sy + 2, "#d8c48a");
 }
 
-const HERO = [
-  "................",
-  ".....kkkkkk.....",
-  "....khHHHHhk....",
-  "....khsssshk....",
-  "....kseseesk....",
-  "....khsssshk....",
-  ".....kSSSSk.....",
-  "....krBBBBrk....",
-  "...kr.BBB.rk....",
-  "....kBBBBBBk....",
-  "....kBBccBBk.w..",
-  "....kBB..BBk.W..",
-  "....kbb..bbk.w..",
-  "....kbb..bbk....",
-  "...kbbb..bbbk...",
-  "....kk....kk....",
+const HERO_IDLE = [
+  [
+    "................",
+    ".....kkkkkk.....",
+    "....khHHHHhk....",
+    "....khsssshk....",
+    "....kseseesk....",
+    "....khsssshk....",
+    ".....kSSSSk.....",
+    "....krBBBBrk....",
+    "...kr.BBB.rk....",
+    "....kBBBBBBk....",
+    "....kBBccBBk.w..",
+    "....kBB..BBk.W..",
+    "....kbb..bbk.w..",
+    "....kbb..bbk....",
+    "...kbbb..bbbk...",
+    "....kk....kk....",
+  ],
+  [
+    "................",
+    "................",
+    ".....kkkkkk.....",
+    "....khHHHHhk....",
+    "....khsssshk....",
+    "....kssssssk....",
+    "....khsssshk....",
+    ".....kSSSSk.....",
+    "....krBBBBrk....",
+    "...kr.BBB.rk....",
+    "....kBBBBBBk....",
+    "....kBBccBBk.w..",
+    "....kBB..BBk.W..",
+    "....kbb..bbk.w..",
+    "...kbbb..bbbk...",
+    "....kk....kk....",
+  ],
+];
+
+const HERO_WALK = [
+  [
+    "................",
+    ".....kkkkkk.....",
+    "....khHHHHhk....",
+    "....khsssshk....",
+    "....kseseesk....",
+    "....khsssshk....",
+    ".....kSSSSk.....",
+    "....krBBBBrk....",
+    "...kr.BBB.rk....",
+    "....kBBBBBBk....",
+    "....kBBccBBk.w..",
+    "....kBB..BBk.W..",
+    "....kbb...bk.w..",
+    "....kbb..bbk....",
+    "...kbb...bbbk...",
+    "....kk.....kk...",
+  ],
+  [
+    "................",
+    "................",
+    ".....kkkkkk.....",
+    "....khHHHHhk....",
+    "....khsssshk....",
+    "....kseseesk....",
+    "....khsssshk....",
+    ".....kSSSSk.....",
+    "....krBBBBrk....",
+    "...kr.BBB.rk....",
+    "....kBBBBBBk....",
+    "....kBBccBBk.w..",
+    "....kBB..BBk.W..",
+    "....kbbb.bbk.w..",
+    "....kbb..bbk....",
+    ".....kk..kk.....",
+  ],
+  [
+    "................",
+    ".....kkkkkk.....",
+    "....khHHHHhk....",
+    "....khsssshk....",
+    "....kseseesk....",
+    "....khsssshk....",
+    ".....kSSSSk.....",
+    "....krBBBBrk....",
+    "...kr.BBB.rk....",
+    "....kBBBBBBk....",
+    "....kBBccBBk.w..",
+    "....kBB..BBk.W..",
+    "....kb...bbk.w..",
+    "....kbb..bbk....",
+    "...kbbb...bbk...",
+    "...kk.....kk....",
+  ],
+  [
+    "................",
+    "................",
+    ".....kkkkkk.....",
+    "....khHHHHhk....",
+    "....khsssshk....",
+    "....kseseesk....",
+    "....khsssshk....",
+    ".....kSSSSk.....",
+    "....krBBBBrk....",
+    "...kr.BBB.rk....",
+    "....kBBBBBBk....",
+    "....kBBccBBk.w..",
+    "....kBB..BBk.W..",
+    "....kbb.bbbk.w..",
+    "....kbb..bbk....",
+    ".....kk..kk.....",
+  ],
+];
+
+const HERO_COMBAT = [
+  [
+    ".............w..",
+    ".....kkkkkk..W..",
+    "....khHHHHhk.w..",
+    "....khsssshk....",
+    "....kseseesk....",
+    "....khsssshk....",
+    ".....kSSSSk.....",
+    "....krBBBBrk....",
+    "...kr.BBB.rk....",
+    "....kBBBBBBk....",
+    "....kBBccBBk....",
+    "....kBB..BBk....",
+    "....kbb..bbk....",
+    "....kbb..bbk....",
+    "...kbbb..bbbk...",
+    "....kk....kk....",
+  ],
+  [
+    "................",
+    ".....kkkkkk.....",
+    "....khHHHHhk....",
+    "....khsssshk....",
+    "....kseseesk....",
+    "....khsssshk....",
+    ".....kSSSSk.....",
+    "....krBBBBrk....",
+    "...kr.BBB.rk....",
+    "....kBBBBBBk....",
+    "....kBBccBBkwwW.",
+    "....kBB..BBk.w..",
+    "....kbb..bbk....",
+    "....kbb..bbk....",
+    "...kbbb..bbbk...",
+    "....kk....kk....",
+  ],
+  [
+    "................",
+    ".....kkkkkk.....",
+    "....khHHHHhk....",
+    "....khsssshk....",
+    "....kseseesk....",
+    "....khsssshk....",
+    ".....kSSSSk.....",
+    "....krBBBBrk....",
+    "...kr.BBB.rk....",
+    "....kBBBBBBk....",
+    "....kBBccBBk....",
+    "....kBB..BBk.w..",
+    "....kbb..bbk.W..",
+    "....kbb..bbk.w..",
+    "...kbbb..bbbk...",
+    "....kk....kk....",
+  ],
 ];
 
 const HERO_PAL = {
@@ -805,9 +965,27 @@ const HERO_PAL = {
   W: "#f0e2b0",
 };
 
-function drawHero(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+function heroSprite(sim: Sim): { rows: string[]; flip: boolean; bob: number } {
+  const walking = sim.lastDx !== 0 || sim.lastDy !== 0;
+  const combat = sim.mode === "direct" || sim.mode === "turns";
+  const flip = sim.lastDx < 0;
+  const now = Date.now();
+  if (combat && !walking) {
+    const frame = Math.floor(now / 140) % HERO_COMBAT.length;
+    return { rows: HERO_COMBAT[frame]!, flip, bob: frame === 1 ? 1 : 0 };
+  }
+  if (walking) {
+    const frame = Math.floor(now / 120) % HERO_WALK.length;
+    return { rows: HERO_WALK[frame]!, flip, bob: frame % 2 };
+  }
+  const frame = Math.floor(now / 420) % HERO_IDLE.length;
+  return { rows: HERO_IDLE[frame]!, flip, bob: frame };
+}
+
+function drawHero(ctx: CanvasRenderingContext2D, sim: Sim, x: number, y: number): void {
+  const pose = heroSprite(sim);
   rect(ctx, x + 3, y + 13, 10, 3, "rgba(16,12,8,0.28)");
-  blit(ctx, x, y - 2, HERO, HERO_PAL);
+  blit(ctx, x, y - 2 + pose.bob, pose.rows, HERO_PAL, pose.flip);
 }
 
 function drawMonster(ctx: CanvasRenderingContext2D, x: number, y: number, elite: boolean, magic: boolean, name: string): void {
@@ -1110,7 +1288,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
       const hy = hero.y * TILE - camY;
       const heroFlash = combatFlash(sim, "hero");
       const ox = heroFlash ? -2 : 0;
-      drawHero(ctx, hx + ox, hy);
+      drawHero(ctx, sim, hx + ox, hy);
       if (heroFlash) rect(ctx, hx + ox + 3, hy, 10, 14, "rgba(208, 64, 64, 0.4)");
     },
   });

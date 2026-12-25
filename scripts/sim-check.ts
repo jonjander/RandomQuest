@@ -1,7 +1,7 @@
 import { createSave, emptyAttributes } from "../game/hero";
 import { countExplored } from "../game/fog";
 import { createSim, stepSim } from "../game/sim";
-import { VILLAGE_X, VILLAGE_Y } from "../game/world";
+import { hasTree, VILLAGE_X, VILLAGE_Y } from "../game/world";
 
 const save = createSave({
   race: "human",
@@ -26,6 +26,7 @@ let leftVillage = false;
 for (let i = 0; i < 8000; i++) {
   stepSim(sim);
   const hero = sim.save.hero;
+  if (hasTree(sim.world, hero.x, hero.y)) throw new Error("hero walked through a tree");
   if (hero.x !== start.x || hero.y !== start.y) moved = true;
   if (hero.x !== VILLAGE_X || hero.y !== VILLAGE_Y) leftVillage = true;
   if (sim.mode === "direct") sawDirect = true;
