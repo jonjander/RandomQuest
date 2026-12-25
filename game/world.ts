@@ -297,6 +297,18 @@ export function findNearestWalkable(world: WorldMap, x: number, y: number): { x:
   return { x: VILLAGE_X, y: VILLAGE_Y };
 }
 
+export function resumeHeroSpot(world: WorldMap, x: number, y: number): { x: number; y: number } {
+  if (walkable(world, x, y)) return { x, y };
+  for (let r = 1; r < 48; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (walkable(world, x + dx, y + dy)) return { x: x + dx, y: y + dy };
+      }
+    }
+  }
+  return { x, y };
+}
+
 function nearestWalkableTarget(world: WorldMap, x: number, y: number): { x: number; y: number } {
   if (walkable(world, x, y)) return { x, y };
   return findNearestWalkable(world, x, y);

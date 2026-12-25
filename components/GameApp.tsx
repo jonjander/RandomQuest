@@ -311,9 +311,18 @@ function Watch({ save }: { save: SaveBlob }) {
   const itemNames = useMemo(() => catalogItemNames(getCatalog().items), []);
 
   useEffect(() => {
-    const sim = createSim(structuredClone(save));
+    const latest = loadLocalSave() ?? save;
+    const sim = createSim(structuredClone(latest));
     simRef.current = sim;
+    writeLocalSave(sim.save);
     let frames = 0;
+    const persist = () => {
+      const current = simRef.current;
+      if (current) writeLocalSave(current.save);
+    };
+    const onHide = () => {
+      if (document.visibilityState === "hidden") persist();
+    };
     const timer = window.setInterval(() => {
       const current = simRef.current;
       if (!current) return;
@@ -328,14 +337,21 @@ function Watch({ save }: { save: SaveBlob }) {
       setExploredCount(countExplored(current.explored));
       setQuests([...(current.save.quests ?? [])]);
       setQuestsDone(current.save.questsDone ?? 0);
+      persist();
       if (frames % 8 === 0) {
-        writeLocalSave(current.save);
         setBoard(localLeaderboard());
       }
     }, 280);
+    window.addEventListener("pagehide", persist);
+    window.addEventListener("beforeunload", persist);
+    document.addEventListener("visibilitychange", onHide);
     setBoard(localLeaderboard());
     return () => {
+      persist();
       window.clearInterval(timer);
+      window.removeEventListener("pagehide", persist);
+      window.removeEventListener("beforeunload", persist);
+      document.removeEventListener("visibilitychange", onHide);
     };
   }, [save]);
 

@@ -21,6 +21,7 @@ import {
   biomeAt,
   findNearestWalkable,
   generateWorld,
+  resumeHeroSpot,
   hasTree,
   houseAt,
   housesOf,
@@ -334,7 +335,7 @@ function engageAdjacent(sim: Sim): void {
 
 export function createSim(save: SaveBlob): Sim {
   const world = generateWorld(save.worldSeed);
-  const spot = findNearestWalkable(world, save.hero.x, save.hero.y);
+  const spot = resumeHeroSpot(world, save.hero.x, save.hero.y);
   save.hero.x = spot.x;
   save.hero.y = spot.y;
   const explored = unpackExplored(save.explored);

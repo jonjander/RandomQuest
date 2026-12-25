@@ -135,6 +135,7 @@ export type SaveBlob = {
   version: 1;
   worldSeed: number;
   createdAt: number;
+  savedAt?: number;
   hero: Hero;
   log: string[];
   explored?: string;

@@ -33,24 +33,48 @@ function cookiePath(): string {
   return slash <= 0 ? "/" : path.slice(0, slash + 1);
 }
 
-export function loadLocalSave(): SaveBlob | null {
-  const cookie = readCookie(COOKIE);
-  if (cookie) {
-    const fromCookie = decode(cookie);
-    if (fromCookie) return fromCookie;
-    if (cookie === "stored") {
-      const full = localStorage.getItem(LOCAL);
-      if (full) return decode(full);
-    }
+function readLocal(): SaveBlob | null {
+  try {
+    const full = localStorage.getItem(LOCAL);
+    if (full) return decode(full);
+  } catch {
+    return null;
   }
-  const full = localStorage.getItem(LOCAL);
-  if (full) return decode(full);
+  return null;
+}
+
+function saveStamp(save: SaveBlob): number {
+  return save.savedAt ?? save.createdAt ?? 0;
+}
+
+function richerSave(local: SaveBlob, cookie: SaveBlob): SaveBlob {
+  const localStamp = saveStamp(local);
+  const cookieStamp = saveStamp(cookie);
+  if (localStamp !== cookieStamp) return localStamp > cookieStamp ? local : cookie;
+  if (Boolean(local.explored) !== Boolean(cookie.explored)) return local.explored ? local : cookie;
+  if (local.hero.x !== cookie.hero.x || local.hero.y !== cookie.hero.y) return local;
+  return local;
+}
+
+export function loadLocalSave(): SaveBlob | null {
+  const fromLocal = readLocal();
+  const cookie = readCookie(COOKIE);
+  const fromCookie = cookie && cookie !== "stored" ? decode(cookie) : null;
+  if (fromLocal && fromCookie) return richerSave(fromLocal, fromCookie);
+  if (fromLocal) return fromLocal;
+  if (fromCookie) return fromCookie;
+  if (cookie === "stored") return readLocal();
   return null;
 }
 
 export function writeLocalSave(save: SaveBlob): void {
+  save.savedAt = Date.now();
   const packed = encode(save);
-  localStorage.setItem(LOCAL, packed);
+  try {
+    localStorage.setItem(LOCAL, packed);
+  } catch {
+    // Keep going so a cookie fallback can still store a small save.
+  }
   const cookieValue = packed.length < 3500 ? packed : "stored";
   document.cookie = `${COOKIE}=${encodeURIComponent(cookieValue)}; path=${cookiePath()}; max-age=31536000; samesite=lax`;
 }
