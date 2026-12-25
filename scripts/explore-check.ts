@@ -6,7 +6,7 @@ import { generateWorld, hasTree, villageDistance, VILLAGE_X, VILLAGE_Y, walkable
 import { regionIndexAt } from "../game/regions";
 import { rngFrom } from "../game/rng";
 
-const SEEDS = [424242, 7, 99, 123456, 2026];
+const SEEDS = [424242, 7, 99, 123456, 2026, 456, 255971637];
 const TICKS = 3200;
 
 function aimlessExplored(seed: number, ticks: number): number {

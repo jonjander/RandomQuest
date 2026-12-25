@@ -143,6 +143,7 @@ export type Sim = {
   returnVillage: { x: number; y: number };
   returnKind: "village" | "npc";
   npcWait: number;
+  resumeWalk: boolean;
   shopVisit: ShopVisit | null;
   shopBuys: number;
   shopSellBuys: number;
@@ -440,6 +441,7 @@ export function createSim(save: SaveBlob): Sim {
     returnVillage: { x: VILLAGE_X, y: VILLAGE_Y },
     returnKind: "village",
     npcWait: 0,
+    resumeWalk: false,
     shopVisit: null,
     shopBuys: 0,
     shopSellBuys: 0,
@@ -735,15 +737,19 @@ function currentWildGoal(sim: Sim): { x: number; y: number } | null {
     const npc = wildNpcByName(sim.world, wildReady.npc);
     if (npc) return { x: npc.x, y: npc.y };
   }
+  const pathStep = sim.save.pathStep ?? 0;
   const region = regionIndexAt(h.x, h.y);
-  const open = Math.max(region, sim.save.pathStep ?? 0);
-  const npc = regionNpc(sim.world, Math.min(open, region));
   sim.save.metNpcs ??= [];
-  if (!sim.save.metNpcs.includes(npc.id)) return { x: npc.x, y: npc.y };
-  const next = nextRegion(Math.min(sim.save.pathStep ?? 0, region));
-  if (next && (sim.save.pathStep ?? 0) > region) return { x: next.villageX, y: next.villageY };
-  if (next && (sim.save.pathStep ?? 0) >= region + 1) return { x: next.villageX, y: next.villageY };
-  const onwardNpc = wildNpcs(sim.world).find((entry) => !sim.save.metNpcs!.includes(entry.id) && entry.region <= (sim.save.pathStep ?? 0));
+  const localNpc = regionNpc(sim.world, region);
+  if (!sim.save.metNpcs.includes(localNpc.id) && region <= pathStep) {
+    return { x: localNpc.x, y: localNpc.y };
+  }
+  const targetRegion = Math.min(pathStep, wildNpcs(sim.world).length - 1);
+  const targetNpc = regionNpc(sim.world, targetRegion);
+  if (!sim.save.metNpcs.includes(targetNpc.id)) return { x: targetNpc.x, y: targetNpc.y };
+  const next = nextRegion(targetRegion);
+  if (next) return { x: next.villageX, y: next.villageY };
+  const onwardNpc = wildNpcs(sim.world).find((entry) => !sim.save.metNpcs!.includes(entry.id));
   if (onwardNpc) return { x: onwardNpc.x, y: onwardNpc.y };
   return null;
 }
@@ -889,6 +895,7 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   sim.mode = "explore";
   sim.targetKey = null;
   sim.turn = null;
+  sim.resumeWalk = true;
 }
 
 function wound(sim: Sim, amount: number): void {
@@ -1017,6 +1024,7 @@ function resolveDirect(sim: Sim): void {
   if (!actor || !actor.alive) {
     sim.mode = "explore";
     sim.turn = null;
+    sim.resumeWalk = true;
     return;
   }
   const h = hero(sim);
@@ -1045,6 +1053,7 @@ function resolveTurn(sim: Sim): void {
   if (!turn || !actor) {
     sim.mode = "explore";
     sim.turn = null;
+    sim.resumeWalk = true;
     return;
   }
   if (turn.beat === "hero") heroStrike(sim, actor, 4);
@@ -1422,10 +1431,12 @@ function explore(sim: Sim): void {
   }
   if (meetWildNpc(sim)) return;
   const nearby = adjacentThreat(sim);
-  if (nearby && villageDistance(sim.world, h.x, h.y) > 14) {
+  const traveling = Boolean(currentWildGoal(sim)) || sim.leavingVillage || sim.resumeWalk;
+  if (nearby && villageDistance(sim.world, h.x, h.y) > 14 && !traveling) {
     beginCombat(sim, nearby);
     return;
   }
+  sim.resumeWalk = false;
   if (sim.leavingVillage) {
     if (villageDistance(sim.world, h.x, h.y) > 18) sim.leavingVillage = false;
     else {
