@@ -56,6 +56,7 @@ export type TurnState = {
   foeHp: number;
   lines: string[];
   done: boolean;
+  beat: "hero" | "foe";
 };
 
 export type BattleView = {
@@ -324,6 +325,7 @@ function adjacentThreat(sim: Sim): MonsterActor | null {
 
 function engageAdjacent(sim: Sim): void {
   if (sim.mode !== "explore" && sim.mode !== "returning") return;
+  if (sim.battle && sim.battle.holdUntil > sim.tick) return;
   const h = hero(sim);
   if (villageDistance(sim.world, h.x, h.y) <= 14 || inVillage(sim.world, h.x, h.y)) return;
   const foe = adjacentThreat(sim);
@@ -746,20 +748,35 @@ function beginCombat(sim: Sim, actor: MonsterActor): void {
   const opening = mode === "turns"
     ? `${hero(sim).name} meets ${plainName(def.name)} and settles into a careful fight.`
     : `${hero(sim).name} clashes with ${plainName(def.name)} on the open road.`;
-  if (mode === "turns") {
-    sim.turn = {
-      monsterKey: actor.key,
-      round: 1,
-      heroHp: hero(sim).hp,
-      foeHp: actor.hp,
-      lines: [opening],
-      done: false,
-    };
-  } else {
-    sim.turn = null;
-  }
+  sim.turn = {
+    monsterKey: actor.key,
+    round: 1,
+    heroHp: hero(sim).hp,
+    foeHp: actor.hp,
+    lines: [opening],
+    done: false,
+    beat: "hero",
+  };
   sim.battle = { title: mode === "turns" ? "Turn-based battle" : "Battle in the world", lines: [opening], holdUntil: 0 };
   pushLog(sim, opening);
+}
+
+function foeMaxHp(actor: MonsterActor): number {
+  return Math.max(1, monsterDef(actor).hp);
+}
+
+function cappedBlow(raw: number, maxHp: number): number {
+  const cap = Math.max(2, Math.ceil(maxHp * 0.22));
+  return Math.max(1, Math.min(Math.max(1, raw), cap));
+}
+
+function cappedIncoming(raw: number, maxHp: number): number {
+  const cap = Math.max(2, Math.ceil(maxHp * 0.16));
+  return Math.max(2, Math.min(Math.max(2, raw), cap));
+}
+
+function battleTitle(sim: Sim): string {
+  return sim.mode === "turns" ? "Turn-based battle" : "Battle in the world";
 }
 
 function finishKill(sim: Sim, actor: MonsterActor): void {
@@ -834,7 +851,7 @@ function castOrStrike(sim: Sim, actor: MonsterActor): number {
       const spellLine = `${h.name} casts ${plainName(spell.name)} at ${plainName(monsterDef(actor).name)}.`;
       if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turn-based battle" : "Battle in the world", spellLine);
       else pushLog(sim, spellLine);
-      cue(sim, "spell");
+      cue(sim, "spell", "Spell");
       return spell.power + Math.floor(h.attributes.arcana / 2) + Math.floor(h.attributes.faith / 3);
     }
   }
@@ -844,20 +861,92 @@ function castOrStrike(sim: Sim, actor: MonsterActor): number {
       poisonItem.qty -= 1;
       if (poisonItem.qty <= 0) h.inventory = h.inventory.filter((slot) => slot.qty > 0);
       const poison = catalog.poisons[poisonItem.itemId % catalog.poisons.length]!;
-      actor.hp -= poison.damage;
+      actor.hp -= Math.max(1, Math.min(poison.damage, Math.ceil(foeMaxHp(actor) * 0.08)));
       const poisonLine = `${h.name} coats the weapon with ${plainName(poison.name)}.`;
-      if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turn-based battle" : "Battle in the world", poisonLine);
+      if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, battleTitle(sim), poisonLine);
       else pushLog(sim, poisonLine);
-      cue(sim, "poison");
+      cue(sim, "poison", "Poison");
     }
   }
   return weaponPower(h) + (h.classId === "warrior" ? 2 : 0);
+}
+
+function heroStrike(sim: Sim, actor: MonsterActor, defenseDivisor: number): void {
+  const h = hero(sim);
+  const def = monsterDef(actor);
+  const turn = sim.turn;
+  const raw = Math.max(1, castOrStrike(sim, actor) - Math.floor(def.defense / defenseDivisor));
+  const dmg = cappedBlow(raw, foeMaxHp(actor));
+  actor.hp -= dmg;
+  if (turn) {
+    turn.foeHp = actor.hp;
+    turn.heroHp = h.hp;
+  }
+  const strike = sim.mode === "turns"
+    ? `${h.name} attacks ${plainName(def.name)}, pressing the fight.`
+    : `${h.name} strikes ${plainName(def.name)}, and the foe reels from the blow.`;
+  if (turn) turn.lines.push(strike);
+  noteBattle(sim, battleTitle(sim), strike);
+  cue(sim, "hit", "Hit");
+  if (actor.hp <= 0) {
+    if (turn) {
+      turn.lines.push(`${plainName(def.name)} is defeated.`);
+      turn.done = true;
+    }
+    finishKill(sim, actor);
+    return;
+  }
+  if (turn) {
+    turn.beat = "foe";
+    turn.lines = turn.lines.slice(-8);
+  }
+}
+
+function foeStrike(sim: Sim, actor: MonsterActor, magicBonus: number): void {
+  const h = hero(sim);
+  const def = monsterDef(actor);
+  const turn = sim.turn;
+  let incoming = Math.max(2, def.attack - armorPower(h) + (def.magic ? magicBonus : 0));
+  incoming = cappedIncoming(incoming, h.maxHp);
+  if (def.poison && rngFrom(sim.save.worldSeed, `poison:${sim.tick}`)() > 0.6) {
+    h.poisoned = 3;
+    noteBattle(sim, battleTitle(sim), `${plainName(def.name)} poisons ${h.name}, and the venom starts to burn.`);
+    cue(sim, "poison", "Poison");
+  }
+  const reply = sim.mode === "turns"
+    ? `${plainName(def.name)} answers, and ${h.name} staggers from the hit.`
+    : `${plainName(def.name)} strikes back, and ${h.name} feels the wound.`;
+  if (turn) turn.lines.push(reply);
+  noteBattle(sim, battleTitle(sim), reply);
+  cue(sim, "hurt", "Hurt");
+  wound(sim, incoming);
+  if (turn) {
+    turn.heroHp = h.hp;
+    turn.foeHp = actor.hp;
+  }
+  if (sim.mode !== "direct" && sim.mode !== "turns") return;
+  if (turn) {
+    turn.lines = turn.lines.slice(-8);
+    turn.round += 1;
+    turn.beat = "hero";
+  }
+  if (sim.mode === "turns" && h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
+    const flee = `${h.name} breaks off and flees toward the village.`;
+    cue(sim, "retreat");
+    noteBattle(sim, "Turn-based battle", flee);
+    if (sim.battle) sim.battle.holdUntil = sim.tick + 8;
+    sim.mode = "returning";
+    sim.returnVillage = nearestFoundVillage(sim);
+    sim.turn = null;
+    sim.targetKey = null;
+  }
 }
 
 function resolveDirect(sim: Sim): void {
   const actor = sim.monsters.find((entry) => entry.key === sim.targetKey);
   if (!actor || !actor.alive) {
     sim.mode = "explore";
+    sim.turn = null;
     return;
   }
   const h = hero(sim);
@@ -867,37 +956,19 @@ function resolveDirect(sim: Sim): void {
     h.y = step.y;
     return;
   }
-  const def = monsterDef(actor);
-  const before = actor.hp;
-  const dmg = Math.max(1, castOrStrike(sim, actor) - Math.floor(def.defense / 3));
-  actor.hp -= dmg;
-  noteBattle(
-    sim,
-    "Battle in the world",
-    `${h.name} strikes ${plainName(def.name)}, and the foe reels from the blow.`,
-  );
-  cue(sim, "hit");
-  if (actor.hp <= 0) {
-    finishKill(sim, actor);
-    return;
+  if (!sim.turn || sim.turn.monsterKey !== actor.key) {
+    sim.turn = {
+      monsterKey: actor.key,
+      round: 1,
+      heroHp: h.hp,
+      foeHp: actor.hp,
+      lines: [],
+      done: false,
+      beat: "hero",
+    };
   }
-  let incoming = Math.max(2, def.attack - armorPower(h));
-  if (def.magic) incoming += 1;
-  if (def.poison && rngFrom(sim.save.worldSeed, `poison:${sim.tick}`)() > 0.6) {
-    h.poisoned = 3;
-    noteBattle(sim, "Battle in the world", `${plainName(def.name)} poisons ${h.name}, and the venom starts to burn.`);
-    cue(sim, "poison");
-  }
-  const hpBefore = h.hp;
-  wound(sim, incoming);
-  if (sim.mode === "direct") {
-    cue(sim, "hurt");
-    noteBattle(
-      sim,
-      "Battle in the world",
-      `${plainName(def.name)} strikes back, and ${h.name} feels the wound.`,
-    );
-  }
+  if (sim.turn.beat === "hero") heroStrike(sim, actor, 3);
+  else foeStrike(sim, actor, 1);
 }
 
 function resolveTurn(sim: Sim): void {
@@ -908,42 +979,8 @@ function resolveTurn(sim: Sim): void {
     sim.turn = null;
     return;
   }
-  const h = hero(sim);
-  const def = monsterDef(actor);
-  const foeBefore = turn.foeHp;
-  const dmg = Math.max(1, castOrStrike(sim, actor) - Math.floor(def.defense / 4));
-  turn.foeHp -= dmg;
-  actor.hp = turn.foeHp;
-  const strike = `${h.name} attacks ${plainName(def.name)}, pressing the fight.`;
-  turn.lines.push(strike);
-  noteBattle(sim, "Turn-based battle", strike);
-  cue(sim, "hit");
-  if (turn.foeHp <= 0) {
-    turn.lines.push(`${plainName(def.name)} is defeated.`);
-    turn.done = true;
-    finishKill(sim, actor);
-    return;
-  }
-  const incoming = Math.max(2, def.attack - armorPower(h) + (def.magic ? 2 : 0));
-  const heroBefore = turn.heroHp;
-  turn.heroHp = Math.max(1, turn.heroHp - incoming);
-  h.hp = turn.heroHp;
-  const reply = `${plainName(def.name)} answers, and ${h.name} staggers from the hit.`;
-  turn.lines.push(reply);
-  noteBattle(sim, "Turn-based battle", reply);
-  cue(sim, "hurt");
-  turn.lines = turn.lines.slice(-8);
-  turn.round += 1;
-  if (h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
-    const flee = `${h.name} breaks off and flees toward the village.`;
-    cue(sim, "retreat");
-    noteBattle(sim, "Turn-based battle", flee);
-    if (sim.battle) sim.battle.holdUntil = sim.tick + 8;
-    sim.mode = "returning";
-    sim.returnVillage = nearestFoundVillage(sim);
-    sim.turn = null;
-    sim.targetKey = null;
-  }
+  if (turn.beat === "hero") heroStrike(sim, actor, 4);
+  else foeStrike(sim, actor, 2);
 }
 
 function drinkIfNeeded(sim: Sim): void {

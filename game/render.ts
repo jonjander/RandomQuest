@@ -1048,9 +1048,14 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
     if (sx < -TILE || sy < -TILE || sx > worldViewW + TILE || sy > worldViewH + TILE) continue;
     layerActors.push({ x: actor.x, y: actor.y });
     const def = getCatalog().monsterById.get(actor.defId);
+    const foeFlash = combatFlash(sim, "foe", actor.key);
     pieces.push({
       depth: actor.y + 0.3,
-      draw: () => drawMonster(ctx, sx, sy, Boolean(def?.elite), Boolean(def?.magic), def?.name ?? ""),
+      draw: () => {
+        const ox = foeFlash ? 2 : 0;
+        drawMonster(ctx, sx + ox, sy, Boolean(def?.elite), Boolean(def?.magic), def?.name ?? "");
+        if (foeFlash) rect(ctx, sx + ox + 1, sy + 1, 15, 14, "rgba(240, 216, 120, 0.38)");
+      },
     });
   }
 
@@ -1100,14 +1105,41 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
 
   pieces.push({
     depth: hero.y + 0.3,
-    draw: () => drawHero(ctx, hero.x * TILE - camX, hero.y * TILE - camY),
+    draw: () => {
+      const hx = hero.x * TILE - camX;
+      const hy = hero.y * TILE - camY;
+      const heroFlash = combatFlash(sim, "hero");
+      const ox = heroFlash ? -2 : 0;
+      drawHero(ctx, hx + ox, hy);
+      if (heroFlash) rect(ctx, hx + ox + 3, hy, 10, 14, "rgba(208, 64, 64, 0.4)");
+    },
   });
 
   pieces.sort((a, b) => a.depth - b.depth);
   for (const piece of pieces) piece.draw();
 
   drawHeroFx(ctx, sim, hero.x * TILE - camX, hero.y * TILE - camY);
+  const foe = combatFoe(sim);
+  if (foe) drawFoeFx(ctx, sim, foe.x * TILE - camX, foe.y * TILE - camY);
   ctx.restore();
+}
+
+function combatFoe(sim: Sim): { x: number; y: number; key: string } | null {
+  const key = sim.targetKey ?? sim.turn?.monsterKey;
+  if (!key) return null;
+  const actor = sim.monsters.find((entry) => entry.key === key);
+  if (!actor) return null;
+  return { x: actor.x, y: actor.y, key: actor.key };
+}
+
+function combatFlash(sim: Sim, who: "hero" | "foe", key?: string): boolean {
+  const now = Date.now();
+  if (who === "hero") {
+    return sim.fx.some((entry) => entry.kind === "hurt" && now - entry.at < 280);
+  }
+  const foe = combatFoe(sim);
+  if (!foe || (key && foe.key !== key)) return false;
+  return sim.fx.some((entry) => (entry.kind === "hit" || entry.kind === "spell" || entry.kind === "poison") && now - entry.at < 280);
 }
 
 const FX_PAL: Record<string, string> = {
@@ -1344,10 +1376,13 @@ const FX_SPARK: Record<FxKind, string[]> = {
   exp: ["#f0d878", "#fff1b0", "#e0b040"],
 };
 
-function drawHeroFx(ctx: CanvasRenderingContext2D, sim: Sim, hx: number, hy: number): void {
-  const now = Date.now();
-  const liveExp = sim.fx.filter((entry) => entry.kind === "exp" && now - entry.at < 1600);
-  const live = sim.fx.filter((entry) => entry.kind !== "exp" && now - entry.at < 1500).slice(-3);
+function drawFloatingIcons(
+  ctx: CanvasRenderingContext2D,
+  live: Sim["fx"],
+  hx: number,
+  hy: number,
+  now: number,
+): void {
   live.forEach((entry, index) => {
     const age = (now - entry.at) / 1500;
     const rise = Math.round(age * 18);
@@ -1373,22 +1408,61 @@ function drawHeroFx(ctx: CanvasRenderingContext2D, sim: Sim, hx: number, hy: num
       if (i % 3 === 0) px(ctx, px_ + 1, py, sparks[(i + 1) % sparks.length]!);
     }
   });
+}
+
+function drawFloatingLabel(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  tx: number,
+  ty: number,
+  fill: string,
+): void {
+  ctx.font = "bold 8px monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const width = Math.ceil(ctx.measureText(label).width) + 6;
+  rect(ctx, tx - width / 2, ty - 6, width, 11, "rgba(18, 12, 8, 0.78)");
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#1a120c";
+  ctx.fillStyle = fill;
+  ctx.strokeText(label, tx, ty);
+  ctx.fillText(label, tx, ty);
+}
+
+function drawHeroFx(ctx: CanvasRenderingContext2D, sim: Sim, hx: number, hy: number): void {
+  const now = Date.now();
+  const foeLive = Boolean(combatFoe(sim));
+  const liveExp = sim.fx.filter((entry) => entry.kind === "exp" && now - entry.at < 1600);
+  const live = sim.fx.filter((entry) => {
+    if (entry.kind === "exp") return false;
+    if (foeLive && (entry.kind === "hit" || entry.kind === "spell" || entry.kind === "poison")) return false;
+    return now - entry.at < 1500;
+  }).slice(-3);
+  drawFloatingIcons(ctx, live, hx, hy, now);
+  const combatLabels = sim.fx.filter((entry) => entry.label && entry.kind !== "exp" && now - entry.at < 1400 && (entry.kind === "hurt" || (!foeLive && (entry.kind === "hit" || entry.kind === "spell" || entry.kind === "poison"))));
+  combatLabels.slice(-2).forEach((entry, index) => {
+    if (!entry.label) return;
+    const age = (now - entry.at) / 1400;
+    const rise = Math.round(age * 16);
+    drawFloatingLabel(ctx, entry.label, Math.round(hx - 10), Math.round(hy - 44 - rise - index * 12), entry.kind === "hurt" ? "#f0a0a8" : "#ffe28a");
+  });
   liveExp.forEach((entry, index) => {
     if (!entry.label) return;
     const age = (now - entry.at) / 1600;
     const rise = Math.round(age * 16);
-    ctx.font = "bold 8px monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const tx = Math.round(hx + 8);
-    const ty = Math.round(hy - 42 - rise - index * 12);
-    const width = Math.ceil(ctx.measureText(entry.label).width) + 6;
-    rect(ctx, tx - width / 2, ty - 6, width, 11, "rgba(18, 12, 8, 0.78)");
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "#1a120c";
-    ctx.fillStyle = "#ffe28a";
-    ctx.strokeText(entry.label, tx, ty);
-    ctx.fillText(entry.label, tx, ty);
+    drawFloatingLabel(ctx, entry.label, Math.round(hx + 8), Math.round(hy - 42 - rise - index * 12), "#ffe28a");
+  });
+}
+
+function drawFoeFx(ctx: CanvasRenderingContext2D, sim: Sim, fx: number, fy: number): void {
+  const now = Date.now();
+  const live = sim.fx.filter((entry) => (entry.kind === "hit" || entry.kind === "spell" || entry.kind === "poison") && now - entry.at < 1500).slice(-3);
+  drawFloatingIcons(ctx, live, fx, fy, now);
+  live.filter((entry) => entry.label).slice(-2).forEach((entry, index) => {
+    if (!entry.label) return;
+    const age = (now - entry.at) / 1400;
+    const rise = Math.round(age * 16);
+    drawFloatingLabel(ctx, entry.label, Math.round(fx + 22), Math.round(fy - 58 - rise - index * 12), "#ffe28a");
   });
 }
 
