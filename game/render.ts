@@ -1362,8 +1362,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
   for (const piece of pieces) piece.draw();
 
   drawHeroFx(ctx, sim, hero.x * TILE - camX, hero.y * TILE - camY);
-  const foe = combatFoe(sim);
-  if (foe) {
+  for (const foe of combatFoes(sim)) {
     const foeActor = sim.monsters.find((entry) => entry.key === foe.key);
     const drawnFoe = foeActor ? monsterDrawPos(sim, foeActor) : foe;
     drawFoeFx(ctx, sim, drawnFoe.x * TILE - camX, drawnFoe.y * TILE - camY);
@@ -1373,12 +1372,19 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
   ctx.restore();
 }
 
+function combatFoes(sim: Sim): Array<{ x: number; y: number; key: string }> {
+  const keys = sim.engagedKeys?.length ? sim.engagedKeys : [sim.targetKey ?? sim.turn?.monsterKey].filter((key): key is string => Boolean(key));
+  const foes: Array<{ x: number; y: number; key: string }> = [];
+  for (const key of keys) {
+    const actor = sim.monsters.find((entry) => entry.key === key);
+    if (!actor || !actor.alive) continue;
+    foes.push({ x: actor.x, y: actor.y, key: actor.key });
+  }
+  return foes;
+}
+
 function combatFoe(sim: Sim): { x: number; y: number; key: string } | null {
-  const key = sim.targetKey ?? sim.turn?.monsterKey;
-  if (!key) return null;
-  const actor = sim.monsters.find((entry) => entry.key === key);
-  if (!actor) return null;
-  return { x: actor.x, y: actor.y, key: actor.key };
+  return combatFoes(sim)[0] ?? null;
 }
 
 function inBattle(sim: Sim): boolean {
@@ -1425,17 +1431,17 @@ function drawCombatLifeBars(
   const hy = drawnHero.y * TILE - camY;
   drawLifeBar(ctx, hx + 8, hy - 8 + pose.bob, hero.hp, hero.maxHp, "hero");
 
-  const foe = combatFoe(sim);
-  if (!foe) return;
-  const actor = sim.monsters.find((entry) => entry.key === foe.key);
-  if (!actor || !actor.alive) return;
-  const def = getCatalog().monsterById.get(actor.defId);
-  const foeFlash = combatFlash(sim, "foe", actor.key);
-  const drawnFoe = monsterDrawPos(sim, actor);
-  const fx = drawnFoe.x * TILE - camX + (foeFlash ? 2 : 0);
-  const fy = drawnFoe.y * TILE - camY;
-  const lift = mobBarLift({ name: def?.name ?? "", elite: def?.elite, magic: def?.magic, poison: def?.poison });
-  drawLifeBar(ctx, fx + 8, fy - lift, actor.hp, Math.max(1, def?.hp ?? actor.hp), "foe");
+  for (const foe of combatFoes(sim)) {
+    const actor = sim.monsters.find((entry) => entry.key === foe.key);
+    if (!actor || !actor.alive) continue;
+    const def = getCatalog().monsterById.get(actor.defId);
+    const foeFlash = combatFlash(sim, "foe", actor.key);
+    const drawnFoe = monsterDrawPos(sim, actor);
+    const fx = drawnFoe.x * TILE - camX + (foeFlash ? 2 : 0);
+    const fy = drawnFoe.y * TILE - camY;
+    const lift = mobBarLift({ name: def?.name ?? "", elite: def?.elite, magic: def?.magic, poison: def?.poison });
+    drawLifeBar(ctx, fx + 8, fy - lift, actor.hp, Math.max(1, def?.hp ?? actor.hp), "foe");
+  }
 }
 
 function combatFlash(sim: Sim, who: "hero" | "foe", key?: string): boolean {
@@ -1443,8 +1449,11 @@ function combatFlash(sim: Sim, who: "hero" | "foe", key?: string): boolean {
   if (who === "hero") {
     return sim.fx.some((entry) => entry.kind === "hurt" && now - entry.at < 280);
   }
-  const foe = combatFoe(sim);
-  if (!foe || (key && foe.key !== key)) return false;
+  const foes = combatFoes(sim);
+  if (foes.length === 0) return false;
+  if (key && !foes.some((foe) => foe.key === key)) return false;
+  const current = sim.targetKey ?? sim.turn?.monsterKey;
+  if (key && current && key !== current) return false;
   return sim.fx.some((entry) => (entry.kind === "hit" || entry.kind === "spell" || entry.kind === "poison") && now - entry.at < 280);
 }
 

@@ -48,12 +48,15 @@ function run(seed: number) {
     if (current) {
       const actor = sim.monsters.find((entry) => entry.key === current!.key);
       if (actor && beforeFoeHp !== null && actor.hp < beforeFoeHp) current.heroBlows += 1;
+      if (actor && !actor.alive) current.kill = true;
       if (sim.save.hero.hp < beforeHeroHp) current.foeBlows += 1;
-      if (sim.save.hero.kills > beforeKills || (sim.mode !== "direct" && sim.mode !== "turns")) {
-        current.kill = sim.save.hero.kills > beforeKills;
+      if (sim.mode !== "direct" && sim.mode !== "turns") {
+        current.kill = sim.save.hero.kills > beforeKills || current.kill;
         current.fled = sim.mode === "returning";
         fights.push(current);
         current = null;
+      } else if (sim.save.hero.kills > beforeKills) {
+        current.kill = true;
       }
     }
     if (!current && (sim.mode === "direct" || sim.mode === "turns") && sim.targetKey) {

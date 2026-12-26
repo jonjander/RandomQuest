@@ -76,6 +76,8 @@ export type MonsterActor = {
   respawnAt: number;
   chasing: boolean;
   lostSight: number;
+  wanderHeading: number;
+  wanderUntil: number;
 };
 
 export type TurnState = {
@@ -132,6 +134,7 @@ export type Sim = {
   explored: FogMap;
   mode: CombatMode;
   targetKey: string | null;
+  engagedKeys: string[];
   turn: TurnState | null;
   battle: BattleView | null;
   tick: number;
@@ -168,6 +171,8 @@ const TRAIL_LIMIT = 36;
 export const MONSTER_SIGHT = 7;
 export const HERO_SPEED = 0.96;
 export const CHASE_SPEED = 1.28;
+export const WANDER_SPEED = 0.42;
+const ENGAGE_LIMIT = 4;
 const ARRIVE = 0.22;
 const COMBAT_RANGE = 1.12;
 const LOST_SIGHT_LIMIT = 16;
@@ -274,6 +279,8 @@ function spawnMonsters(seed: number, world: WorldMap, hx: number, hy: number, st
       respawnAt: 0,
       chasing: false,
       lostSight: 0,
+      wanderHeading: 0,
+      wanderUntil: 0,
     });
     placed += 1;
   }
@@ -288,6 +295,7 @@ function refreshMonsters(sim: Sim): void {
     const gap = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
     if (gap <= 90) return true;
     if (sim.targetKey === actor.key) return true;
+    if (sim.engagedKeys.includes(actor.key)) return true;
     if (wanted !== null && monsterDef(actor).id === wanted) return true;
     return false;
   });
@@ -342,6 +350,7 @@ function keepMonstersWild(world: WorldMap, monsters: MonsterActor[]): void {
     actor.prevY = spot.y;
     actor.chasing = false;
     actor.lostSight = 0;
+    actor.wanderUntil = 0;
   }
 }
 
@@ -407,35 +416,100 @@ function chaseToward(sim: Sim, actor: MonsterActor): void {
   actor.y = slid.y;
 }
 
+function inFight(sim: Sim): boolean {
+  return sim.mode === "direct" || sim.mode === "turns";
+}
+
+function livingEngaged(sim: Sim): MonsterActor[] {
+  const living: MonsterActor[] = [];
+  for (const key of sim.engagedKeys) {
+    const actor = sim.monsters.find((entry) => entry.key === key);
+    if (actor?.alive) living.push(actor);
+  }
+  return living;
+}
+
+function dropEngaged(sim: Sim, key: string): void {
+  sim.engagedKeys = sim.engagedKeys.filter((entry) => entry !== key);
+}
+
+function pickCombatTarget(sim: Sim): MonsterActor | null {
+  const h = hero(sim);
+  const engaged = livingEngaged(sim);
+  const nearby = engaged.filter((actor) => inCombatRange(h, actor));
+  const pool = nearby.length > 0 ? nearby : engaged;
+  let best: MonsterActor | null = null;
+  let bestDist = Infinity;
+  for (const actor of pool) {
+    const gap = dist(actor.x, actor.y, h.x, h.y);
+    if (gap >= bestDist) continue;
+    best = actor;
+    bestDist = gap;
+  }
+  return best;
+}
+
+function restoreEngaged(sim: Sim): void {
+  for (const actor of livingEngaged(sim)) {
+    actor.hp = monsterDef(actor).hp;
+  }
+}
+
+function leaveFight(sim: Sim): void {
+  sim.engagedKeys = [];
+  sim.targetKey = null;
+  sim.turn = null;
+}
+
+function wanderIdle(sim: Sim, actor: MonsterActor): void {
+  if (inFight(sim) && sim.engagedKeys.includes(actor.key)) return;
+  if (actor.wanderUntil <= sim.tick) {
+    const rng = rngFrom(sim.save.worldSeed, `idle:${actor.key}:${sim.tick}`);
+    actor.wanderHeading = rng() * Math.PI * 2;
+    actor.wanderUntil = sim.tick + 8 + Math.floor(rng() * 10);
+  }
+  const nx = actor.x + Math.cos(actor.wanderHeading) * WANDER_SPEED;
+  const ny = actor.y + Math.sin(actor.wanderHeading) * WANDER_SPEED;
+  const slid = trySlide(sim.world, actor.x, actor.y, nx, ny);
+  if (
+    (slid.x === actor.x && slid.y === actor.y)
+    || !monsterGround(sim.world, slid.x, slid.y)
+    || occupiedByMonster(sim, slid.x, slid.y, actor.key)
+  ) {
+    actor.wanderUntil = sim.tick;
+    return;
+  }
+  actor.x = slid.x;
+  actor.y = slid.y;
+}
+
 function chaseSeenHero(sim: Sim): void {
   const h = hero(sim);
-  if (inVillage(sim.world, h.x, h.y) || isInsideHouse(sim.world, h.x, h.y)) {
-    clearChases(sim);
-    return;
-  }
-  if (sim.mode === "direct" || sim.mode === "turns" || sim.mode === "village" || sim.mode === "shop") {
-    clearChases(sim);
-    return;
-  }
+  const hidden = inVillage(sim.world, h.x, h.y) || isInsideHouse(sim.world, h.x, h.y) || sim.mode === "village" || sim.mode === "shop";
+  if (hidden) clearChases(sim);
   for (const actor of sim.monsters) {
     if (!actor.alive) {
       dropChase(actor);
       continue;
     }
-    const sees = monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y);
-    if (sees) {
-      actor.chasing = true;
-      actor.lostSight = 0;
-    } else if (actor.chasing) {
-      actor.lostSight += 1;
-      if (actor.lostSight > LOST_SIGHT_LIMIT) dropChase(actor);
+    if (!hidden) {
+      const sees = monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y);
+      if (sees) {
+        actor.chasing = true;
+        actor.lostSight = 0;
+      } else if (actor.chasing) {
+        actor.lostSight += 1;
+        if (actor.lostSight > LOST_SIGHT_LIMIT) dropChase(actor);
+      }
+      if (actor.chasing && dist(h.x, h.y, actor.x, actor.y) > MONSTER_SIGHT + 8) {
+        dropChase(actor);
+      }
+      if (actor.chasing) {
+        chaseToward(sim, actor);
+        continue;
+      }
     }
-    if (!actor.chasing) continue;
-    if (dist(h.x, h.y, actor.x, actor.y) > MONSTER_SIGHT + 8) {
-      dropChase(actor);
-      continue;
-    }
-    chaseToward(sim, actor);
+    if (inFight(sim)) wanderIdle(sim, actor);
   }
   keepMonstersWild(sim.world, sim.monsters);
 }
@@ -455,11 +529,31 @@ function adjacentThreat(sim: Sim): MonsterActor | null {
   return best;
 }
 
+function joinFight(sim: Sim, actor: MonsterActor): void {
+  if (sim.engagedKeys.includes(actor.key)) return;
+  sim.engagedKeys.push(actor.key);
+  actor.chasing = true;
+  actor.lostSight = 0;
+  if (chooseCombat(sim, actor) === "turns") sim.mode = "turns";
+  if (!sim.targetKey) sim.targetKey = actor.key;
+  const joinLine = `${plainName(monsterDef(actor).name)} joins the fight.`;
+  noteBattle(sim, battleTitle(sim), joinLine);
+}
+
 function engageAdjacent(sim: Sim): void {
-  if (sim.mode !== "explore" && sim.mode !== "returning") return;
-  if (sim.battle && sim.battle.holdUntil > sim.tick) return;
   const h = hero(sim);
   if (villageDistance(sim.world, h.x, h.y) <= 14 || inVillage(sim.world, h.x, h.y)) return;
+  if (inFight(sim)) {
+    for (const actor of sim.monsters) {
+      if (!actor.alive || sim.engagedKeys.includes(actor.key) || !inCombatRange(h, actor)) continue;
+      if (livingEngaged(sim).length >= ENGAGE_LIMIT) break;
+      if (!actor.chasing && !monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y) && dist(actor.x, actor.y, h.x, h.y) > 0.2) continue;
+      joinFight(sim, actor);
+    }
+    return;
+  }
+  if (sim.mode !== "explore" && sim.mode !== "returning") return;
+  if (sim.battle && sim.battle.holdUntil > sim.tick) return;
   const foe = adjacentThreat(sim);
   if (foe) beginCombat(sim, foe);
 }
@@ -498,6 +592,7 @@ export function createSim(save: SaveBlob): Sim {
     explored,
     mode: "explore",
     targetKey: null,
+    engagedKeys: [],
     turn: null,
     battle: null,
     tick: 0,
@@ -935,6 +1030,7 @@ function chooseCombat(sim: Sim, actor: MonsterActor): "direct" | "turns" {
 function beginCombat(sim: Sim, actor: MonsterActor): void {
   const mode = chooseCombat(sim, actor);
   sim.targetKey = actor.key;
+  sim.engagedKeys = [actor.key];
   sim.mode = mode;
   const def = monsterDef(actor);
   const opening = mode === "turns"
@@ -971,6 +1067,30 @@ function battleTitle(sim: Sim): string {
   return sim.mode === "turns" ? "Turn-based battle" : "Battle in the world";
 }
 
+function endFight(sim: Sim): void {
+  sim.mode = "explore";
+  leaveFight(sim);
+  sim.resumeWalk = true;
+  sim.course = null;
+}
+
+function continueFight(sim: Sim): boolean {
+  const next = pickCombatTarget(sim);
+  if (!next || !inFight(sim)) return false;
+  sim.targetKey = next.key;
+  sim.turn = {
+    monsterKey: next.key,
+    round: 1,
+    heroHp: hero(sim).hp,
+    foeHp: next.hp,
+    lines: sim.turn?.lines.slice(-8) ?? [],
+    done: false,
+    beat: "hero",
+  };
+  if (sim.battle) sim.battle = { title: battleTitle(sim), lines: sim.battle.lines, holdUntil: 0 };
+  return true;
+}
+
 function finishKill(sim: Sim, actor: MonsterActor): void {
   const h = hero(sim);
   const def = monsterDef(actor);
@@ -1005,8 +1125,15 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   }
   const lootLine = `${h.name} gathers gold and ${plainName(drop.name)} from the fallen foe.`;
   const fallLine = `${plainName(def.name)} falls, and ${h.name} is left standing.`;
+  dropEngaged(sim, actor.key);
+  dropChase(actor);
+  const remaining = livingEngaged(sim);
   if (sim.battle) {
-    sim.battle = { title: sim.battle.title, lines: [...sim.battle.lines, fallLine, lootLine].slice(-8), holdUntil: sim.tick + 10 };
+    sim.battle = {
+      title: sim.battle.title,
+      lines: [...sim.battle.lines, fallLine, lootLine].slice(-8),
+      holdUntil: remaining.length > 0 ? 0 : sim.tick + 10,
+    };
   }
   pushLog(sim, fallLine);
   pushLog(sim, lootLine);
@@ -1016,11 +1143,8 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   for (const line of fetchNotes) pushLog(sim, line);
   cueQuest(sim, killNotes);
   cueQuest(sim, fetchNotes);
-  sim.mode = "explore";
-  sim.targetKey = null;
-  sim.turn = null;
-  sim.resumeWalk = true;
-  sim.course = null;
+  if (remaining.length > 0 && continueFight(sim)) return;
+  endFight(sim);
   clearChases(sim);
 }
 
@@ -1031,10 +1155,8 @@ function wound(sim: Sim, amount: number): void {
     sim.mode = "returning";
     sim.returnVillage = nearestFoundVillage(sim);
     sim.returnKind = "village";
-    const fleeing = sim.monsters.find((entry) => entry.key === sim.targetKey);
-    if (fleeing?.alive) fleeing.hp = monsterDef(fleeing).hp;
-    sim.targetKey = null;
-    sim.turn = null;
+    restoreEngaged(sim);
+    leaveFight(sim);
     if (sim.battle) sim.battle = { ...sim.battle, holdUntil: sim.tick + 8 };
     cue(sim, "retreat");
     pushLog(sim, `${h.name} is weakened and turns back toward the village.`);
@@ -1126,11 +1248,6 @@ function foeStrike(sim: Sim, actor: MonsterActor, magicBonus: number): void {
     turn.foeHp = actor.hp;
   }
   if (sim.mode !== "direct" && sim.mode !== "turns") return;
-  if (turn) {
-    turn.lines = turn.lines.slice(-8);
-    turn.round += 1;
-    turn.beat = "hero";
-  }
   if (sim.mode === "turns" && h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
     const flee = `${h.name} breaks off and flees toward the village.`;
     cue(sim, "retreat");
@@ -1139,20 +1256,37 @@ function foeStrike(sim: Sim, actor: MonsterActor, magicBonus: number): void {
     sim.mode = "returning";
     sim.returnVillage = nearestFoundVillage(sim);
     sim.returnKind = "village";
-    if (actor.alive) actor.hp = def.hp;
-    sim.turn = null;
-    sim.targetKey = null;
+    restoreEngaged(sim);
+    leaveFight(sim);
   }
 }
 
+function foesInReach(sim: Sim): MonsterActor[] {
+  const h = hero(sim);
+  return livingEngaged(sim).filter((actor) => adjacent(h, actor));
+}
+
+function settleFoeBeat(sim: Sim): void {
+  const turn = sim.turn;
+  if (!turn || !inFight(sim)) return;
+  turn.lines = turn.lines.slice(-8);
+  turn.round += 1;
+  turn.beat = "hero";
+}
+
+function currentCombatant(sim: Sim): MonsterActor | null {
+  const current = sim.monsters.find((entry) => entry.key === sim.targetKey);
+  if (current?.alive) return current;
+  return pickCombatTarget(sim);
+}
+
 function resolveDirect(sim: Sim): void {
-  const actor = sim.monsters.find((entry) => entry.key === sim.targetKey);
-  if (!actor || !actor.alive) {
-    sim.mode = "explore";
-    sim.turn = null;
-    sim.resumeWalk = true;
+  const actor = currentCombatant(sim);
+  if (!actor) {
+    endFight(sim);
     return;
   }
+  sim.targetKey = actor.key;
   const h = hero(sim);
   if (!adjacent(h, actor)) {
     walkTo(sim, actor.x, actor.y);
@@ -1169,21 +1303,54 @@ function resolveDirect(sim: Sim): void {
       beat: "hero",
     };
   }
-  if (sim.turn.beat === "hero") heroStrike(sim, actor, 3);
-  else foeStrike(sim, actor, 1);
+  if (sim.turn.beat === "hero") {
+    const pack = foesInReach(sim);
+    const targets = pack.length > 0 ? pack : [actor];
+    for (const foe of targets) {
+      if (!foe.alive) continue;
+      heroStrike(sim, foe, 3);
+      if (!inFight(sim)) return;
+    }
+    if (sim.turn) sim.turn.beat = "foe";
+    return;
+  }
+  const foes = foesInReach(sim);
+  if (foes.length === 0) {
+    walkTo(sim, actor.x, actor.y);
+    return;
+  }
+  const answering = foes[((sim.turn?.round ?? 1) - 1) % foes.length]!;
+  foeStrike(sim, answering, 1);
+  if (!inFight(sim)) return;
+  settleFoeBeat(sim);
 }
 
 function resolveTurn(sim: Sim): void {
   const turn = sim.turn;
-  const actor = sim.monsters.find((entry) => entry.key === turn?.monsterKey);
+  const actor = currentCombatant(sim);
   if (!turn || !actor) {
-    sim.mode = "explore";
-    sim.turn = null;
-    sim.resumeWalk = true;
+    endFight(sim);
     return;
   }
-  if (turn.beat === "hero") heroStrike(sim, actor, 4);
-  else foeStrike(sim, actor, 2);
+  sim.targetKey = actor.key;
+  if (turn.monsterKey !== actor.key) turn.monsterKey = actor.key;
+  if (turn.beat === "hero") {
+    const pack = foesInReach(sim);
+    const targets = pack.length > 0 ? pack : [actor];
+    for (const foe of targets) {
+      if (!foe.alive) continue;
+      heroStrike(sim, foe, 4);
+      if (!inFight(sim)) return;
+    }
+    if (sim.turn) sim.turn.beat = "foe";
+    return;
+  }
+  const foes = foesInReach(sim);
+  const pack = foes.length > 0 ? foes : [actor];
+  const answering = pack[((turn.round ?? 1) - 1) % pack.length]!;
+  foeStrike(sim, answering, 2);
+  if (!inFight(sim)) return;
+  settleFoeBeat(sim);
 }
 
 function drinkIfNeeded(sim: Sim): void {
