@@ -574,7 +574,7 @@ function Watch({ save }: { save: SaveBlob }) {
   const panelLabel = PANELS.find((entry) => entry.id === panel)?.label ?? "";
 
   return (
-    <main className="game" data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-mode={mode} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0}>
+    <main className="game" data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-hero-level={hud.level} data-hero-hp={hud.hp} data-hero-max-hp={hud.maxHp} data-fx-level={simRef.current?.fx.some((entry) => entry.kind === "level" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal={simRef.current?.fx.some((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-mode={mode} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0}>
       <div className="stage-full" ref={stageRef}>
         <canvas ref={canvasRef} className="world-canvas" width={1280} height={800} aria-label="World map" />
       </div>

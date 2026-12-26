@@ -920,7 +920,7 @@ function grantXp(sim: Sim, amount: number): void {
     refreshVitals(h);
     h.hp = h.maxHp;
     h.mp = h.maxMp;
-    cue(sim, "level");
+    cue(sim, "level", "Level up");
     pushLog(sim, `${h.name} grows stronger and reaches a new level.`);
   }
 }
@@ -1196,7 +1196,7 @@ function drinkIfNeeded(sim: Sim): void {
   if (potion.qty <= 0) h.inventory = h.inventory.filter((slot) => slot.qty > 0);
   h.hp = Math.min(h.maxHp, h.hp + 10 + h.level * 2);
   h.mp = Math.min(h.maxMp, h.mp + 6);
-  cue(sim, "heal");
+  cue(sim, "heal", "Heal");
   pushLog(sim, `${h.name} drinks a potion.`);
 }
 
@@ -1218,7 +1218,7 @@ function villageTurn(sim: Sim): void {
   h.mp = h.maxMp;
   h.poisoned = 0;
   h.villageVisits += 1;
-  cue(sim, "heal");
+  cue(sim, "heal", "Heal");
   const villageName = regionAt(h.x, h.y).villageName;
   pushLog(sim, `${villageName} tends ${h.name}'s wounds.`);
   const turnedIn = turnInQuests(sim.save);
@@ -1716,7 +1716,11 @@ export function stepSim(sim: Sim): void {
   engageAdjacent(sim);
   rememberTrail(sim);
   rememberExplored(sim);
-  sim.fx = sim.fx.filter((entry) => Date.now() - entry.at < 1800);
+  sim.fx = sim.fx.filter((entry) => {
+    const age = Date.now() - entry.at;
+    if (entry.kind === "heal" || entry.kind === "level") return age < 2600;
+    return age < 1800;
+  });
   if (sim.mode !== "village") {
     const fetchNotes = noteFetch(sim.save, sim.save.hero.x, sim.save.hero.y);
     for (const line of fetchNotes) pushLog(sim, line);

@@ -1369,6 +1369,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
     drawFoeFx(ctx, sim, drawnFoe.x * TILE - camX, drawnFoe.y * TILE - camY);
   }
   drawCombatLifeBars(ctx, sim, camX, camY);
+  drawVitalFx(ctx, sim, hero.x * TILE - camX, hero.y * TILE - camY);
   ctx.restore();
 }
 
@@ -1753,12 +1754,139 @@ function drawFloatingLabel(
   ctx.fillText(label, tx, ty);
 }
 
+const VITAL_FX_MS = 2400;
+
+function latestVital(sim: Sim, kind: "heal" | "level", now: number): Sim["fx"][number] | null {
+  for (let i = sim.fx.length - 1; i >= 0; i--) {
+    const entry = sim.fx[i]!;
+    if (entry.kind === kind && now - entry.at < VITAL_FX_MS) return entry;
+  }
+  return null;
+}
+
+function drawPixelRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  color: string,
+  size: number,
+): void {
+  const steps = Math.max(28, Math.round((rx + ry) * 3.2));
+  for (let i = 0; i < steps; i++) {
+    const angle = (i / steps) * Math.PI * 2;
+    const x = Math.round(cx + Math.cos(angle) * rx);
+    const y = Math.round(cy + Math.sin(angle) * ry);
+    rect(ctx, x, y, size, size, color);
+  }
+}
+
+function drawVitalStar(ctx: CanvasRenderingContext2D, x: number, y: number, fill: string): void {
+  rect(ctx, x, y - 2, 1, 5, "#1a120c");
+  rect(ctx, x - 2, y, 5, 1, "#1a120c");
+  px(ctx, x, y - 1, fill);
+  px(ctx, x, y + 1, fill);
+  px(ctx, x - 1, y, fill);
+  px(ctx, x + 1, y, fill);
+  px(ctx, x, y, "#fff6dc");
+}
+
+function drawVitalPlus(ctx: CanvasRenderingContext2D, x: number, y: number, fill: string): void {
+  rect(ctx, x, y - 2, 3, 7, "#1a120c");
+  rect(ctx, x - 2, y, 7, 3, "#1a120c");
+  rect(ctx, x + 1, y - 1, 1, 5, fill);
+  rect(ctx, x - 1, y + 1, 5, 1, fill);
+}
+
+function drawVitalBanner(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  tx: number,
+  ty: number,
+  ink: string,
+): void {
+  ctx.font = "bold 10px monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const width = Math.ceil(ctx.measureText(label).width) + 10;
+  const left = Math.round(tx - width / 2);
+  const top = Math.round(ty - 8);
+  rect(ctx, left - 1, top - 1, width + 2, 16, "#1a120c");
+  rect(ctx, left, top, width, 14, "#efe2b8");
+  rect(ctx, left + 1, top + 1, width - 2, 1, "#c4b48a");
+  ctx.fillStyle = ink;
+  ctx.fillText(label, tx, ty);
+}
+
+function drawVitalBurst(
+  ctx: CanvasRenderingContext2D,
+  entry: Sim["fx"][number],
+  hx: number,
+  hy: number,
+  now: number,
+  kind: "heal" | "level",
+  stack: number,
+): void {
+  const age = Math.max(0, Math.min(1, (now - entry.at) / VITAL_FX_MS));
+  const fade = age < 0.78 ? 1 : Math.max(0, 1 - (age - 0.78) / 0.22);
+  const cx = hx + 8;
+  const cy = hy + 8;
+  const gold = kind === "level";
+  const ring = gold ? "#f0d878" : "#8ee07a";
+  const glow = gold ? "rgba(240, 216, 120, 0.34)" : "rgba(63, 154, 88, 0.34)";
+  const ink = gold ? "#6a4528" : "#245a32";
+  const label = entry.label ?? (gold ? "Level up" : "Heal");
+  const rise = Math.round(age * 18);
+  const radius = 9 + age * 24;
+
+  ctx.save();
+  ctx.globalAlpha = fade;
+  rect(ctx, hx + 1, hy - 1, 14, 18, glow);
+  drawPixelRing(ctx, cx, cy + 2, radius + 1, radius * 0.62 + 1, "#1a120c", 2);
+  drawPixelRing(ctx, cx, cy + 2, radius, radius * 0.62, ring, 2);
+  drawPixelRing(ctx, cx, cy + 2, Math.max(4, radius - 6), Math.max(3, radius * 0.62 - 4), gold ? "#fff1b0" : "#d8f0c8", 1);
+
+  for (let i = 0; i < 10; i++) {
+    const spin = hash(entry.at, i, gold ? 3 : 7);
+    const orbit = 8 + age * 16 + (spin % 5);
+    const px_ = Math.round(cx + Math.cos((spin % 360) * 0.017 + age * 5) * orbit);
+    const py = Math.round(cy - 4 - age * 22 + Math.sin((spin % 360) * 0.017 + age * 3.4) * (4 + age * 6) - i);
+    if (gold) drawVitalStar(ctx, px_, py, i % 2 === 0 ? "#f0d878" : "#fff1b0");
+    else drawVitalPlus(ctx, px_, py, i % 2 === 0 ? "#8ee07a" : "#f4efe4");
+  }
+
+  const rows = FX_ICONS[kind];
+  const iconX = Math.round(cx - 24);
+  const iconY = Math.round(hy - 46 - rise - stack * 18);
+  if (age < 0.88) {
+    for (let row = 0; row < rows.length; row++) {
+      const line = rows[row]!;
+      for (let col = 0; col < line.length; col++) {
+        const color = FX_PAL[line[col]!];
+        if (color) rect(ctx, iconX + col * 3, iconY + row * 3, 3, 3, color);
+      }
+    }
+  }
+
+  drawVitalBanner(ctx, label, Math.round(cx), Math.round(hy - 62 - rise - stack * 16), ink);
+  ctx.restore();
+}
+
+function drawVitalFx(ctx: CanvasRenderingContext2D, sim: Sim, hx: number, hy: number): void {
+  const now = Date.now();
+  const level = latestVital(sim, "level", now);
+  const heal = latestVital(sim, "heal", now);
+  if (level) drawVitalBurst(ctx, level, hx, hy, now, "level", 0);
+  if (heal) drawVitalBurst(ctx, heal, hx, hy, now, "heal", level ? 1 : 0);
+}
+
 function drawHeroFx(ctx: CanvasRenderingContext2D, sim: Sim, hx: number, hy: number): void {
   const now = Date.now();
   const foeLive = Boolean(combatFoe(sim));
   const liveExp = sim.fx.filter((entry) => entry.kind === "exp" && now - entry.at < 1600);
   const live = sim.fx.filter((entry) => {
-    if (entry.kind === "exp") return false;
+    if (entry.kind === "exp" || entry.kind === "heal" || entry.kind === "level") return false;
     if (foeLive && (entry.kind === "hit" || entry.kind === "spell" || entry.kind === "poison")) return false;
     return now - entry.at < 1500;
   }).slice(-3);
