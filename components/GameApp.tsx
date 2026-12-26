@@ -415,6 +415,7 @@ function Watch({ save }: { save: SaveBlob }) {
   const miniRef = useRef<HTMLCanvasElement>(null);
   const mapRef = useRef<HTMLCanvasElement>(null);
   const simRef = useRef<Sim | null>(null);
+  const lastStepRef = useRef(0);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [hud, setHud] = useState(save.hero);
   const [mode, setMode] = useState("Wandering");
@@ -453,10 +454,12 @@ function Watch({ save }: { save: SaveBlob }) {
     const onHide = () => {
       if (document.visibilityState === "hidden") persist();
     };
+    lastStepRef.current = performance.now();
     const timer = window.setInterval(() => {
       const current = simRef.current;
       if (!current) return;
       stepSim(current);
+      lastStepRef.current = performance.now();
       frames += 1;
       setHud({ ...current.save.hero, inventory: [...current.save.hero.inventory], attributes: { ...current.save.hero.attributes } });
       setMode(modeLabel(current.mode));
@@ -528,11 +531,19 @@ function Watch({ save }: { save: SaveBlob }) {
       const mini = miniRef.current;
       if (sim && canvas) {
         const ctx = canvas.getContext("2d");
-        if (ctx) drawWorld(ctx, sim, canvas.width, canvas.height);
+        if (ctx) {
+          sim.drawBlend = Math.max(0, Math.min(1, (performance.now() - lastStepRef.current) / 280));
+          drawWorld(ctx, sim, canvas.width, canvas.height);
+        }
       }
       if (sim && mini) {
         const ctx = mini.getContext("2d");
-        if (ctx) drawMinimap(ctx, sim.world, sim.explored, sim.save.hero.x, sim.save.hero.y, sim.monsters);
+        if (ctx) {
+          const t = Math.max(0, Math.min(1, sim.drawBlend ?? 1));
+          const hx = (sim.heroFromX ?? sim.save.hero.x) + (sim.save.hero.x - (sim.heroFromX ?? sim.save.hero.x)) * t;
+          const hy = (sim.heroFromY ?? sim.save.hero.y) + (sim.save.hero.y - (sim.heroFromY ?? sim.save.hero.y)) * t;
+          drawMinimap(ctx, sim.world, sim.explored, hx, hy, sim.monsters);
+        }
       }
       if (sim && mapRef.current) {
         const canvas = mapRef.current;

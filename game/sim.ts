@@ -16,7 +16,7 @@ import {
 import { rngFrom } from "./rng";
 import { CLASS_SV, plainName } from "./names";
 import { onwardHint, wildNpcAt, wildNpcByName, wildNpcs, regionNpc } from "./npcs";
-import { planHeroStep } from "./path";
+import { planHeroCourse, type HeroCourse } from "./path";
 import { nextRegion, regionAt, regionIndexAt } from "./regions";
 import { levelFromXp } from "./xp";
 import { refreshVitals } from "./hero";
@@ -37,6 +37,7 @@ import {
   VILLAGE_X,
   VILLAGE_Y,
   biomeAt,
+  canStand,
   findNearestWalkable,
   generateWorld,
   resumeHeroSpot,
@@ -51,6 +52,8 @@ import {
   shopHouse,
   shopStand,
   tileAt,
+  tileIndex,
+  trySlide,
   villageAt,
   villageDistance,
   villagesNear,
@@ -66,9 +69,13 @@ export type MonsterActor = {
   defId: number;
   x: number;
   y: number;
+  prevX: number;
+  prevY: number;
   hp: number;
   alive: boolean;
   respawnAt: number;
+  chasing: boolean;
+  lostSight: number;
 };
 
 export type TurnState = {
@@ -138,6 +145,10 @@ export type Sim = {
   wanderAge: number;
   lastDx: number;
   lastDy: number;
+  course: HeroCourse | null;
+  heroFromX: number;
+  heroFromY: number;
+  drawBlend: number;
   leavingVillage: boolean;
   questPatience: number;
   returnVillage: { x: number; y: number };
@@ -155,12 +166,30 @@ export const GOLD_SLOT_ID = 0;
 export const ITEM_BAG_LIMIT = BAG_CAPACITY - 1;
 const TRAIL_LIMIT = 36;
 export const MONSTER_SIGHT = 7;
+export const HERO_SPEED = 0.96;
+export const CHASE_SPEED = 1.28;
+const ARRIVE = 0.22;
+const COMBAT_RANGE = 1.12;
+const LOST_SIGHT_LIMIT = 16;
 const STEP_DIRS = [
   [1, 0],
   [-1, 0],
   [0, 1],
   [0, -1],
 ] as const;
+
+function dist(ax: number, ay: number, bx: number, by: number): number {
+  return Math.hypot(ax - bx, ay - by);
+}
+
+function arrivedAt(x: number, y: number, tx: number, ty: number, radius = ARRIVE): boolean {
+  return dist(x, y, tx, ty) <= radius;
+}
+
+function heroTile(sim: Sim): { x: number; y: number } {
+  const h = hero(sim);
+  return { x: tileIndex(h.x), y: tileIndex(h.y) };
+}
 
 function pushLog(sim: Sim, line: string): void {
   sim.save.log.unshift(line);
@@ -238,9 +267,13 @@ function spawnMonsters(seed: number, world: WorldMap, hx: number, hy: number, st
       defId: scaled.id,
       x,
       y,
+      prevX: x,
+      prevY: y,
       hp: scaled.hp,
       alive: true,
       respawnAt: 0,
+      chasing: false,
+      lostSight: 0,
     });
     placed += 1;
   }
@@ -249,10 +282,11 @@ function spawnMonsters(seed: number, world: WorldMap, hx: number, hy: number, st
 
 function refreshMonsters(sim: Sim): void {
   const h = hero(sim);
+  const tile = heroTile(sim);
   const wanted = activeKillTarget(sim.save);
   sim.monsters = sim.monsters.filter((actor) => {
-    const dist = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
-    if (dist <= 90) return true;
+    const gap = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
+    if (gap <= 90) return true;
     if (sim.targetKey === actor.key) return true;
     if (wanted !== null && monsterDef(actor).id === wanted) return true;
     return false;
@@ -264,8 +298,8 @@ function refreshMonsters(sim: Sim): void {
   const extra = spawnMonsters(
     sim.save.worldSeed,
     sim.world,
-    h.x,
-    h.y,
+    tile.x,
+    tile.y,
     sim.tick * 40 + sim.monsters.length,
     close ? 5 : 8,
     close ? 10 : 26,
@@ -274,7 +308,7 @@ function refreshMonsters(sim: Sim): void {
   );
   for (const actor of extra) {
     if (close && (Math.abs(actor.x - h.x) > 8 || Math.abs(actor.y - h.y) > 6)) continue;
-    if (sim.monsters.some((entry) => entry.x === actor.x && entry.y === actor.y)) continue;
+    if (sim.monsters.some((entry) => dist(entry.x, entry.y, actor.x, actor.y) < 0.7)) continue;
     sim.monsters.push(actor);
     if (sim.monsters.filter((entry) => entry.alive).length >= 30) break;
   }
@@ -300,10 +334,14 @@ function wildernessSpot(world: WorldMap, x: number, y: number): { x: number; y: 
 
 function keepMonstersWild(world: WorldMap, monsters: MonsterActor[]): void {
   for (const actor of monsters) {
-    if (monsterGround(world, actor.x, actor.y)) continue;
+    if (monsterGround(world, actor.x, actor.y) && canStand(world, actor.x, actor.y)) continue;
     const spot = wildernessSpot(world, actor.x, actor.y);
     actor.x = spot.x;
     actor.y = spot.y;
+    actor.prevX = spot.x;
+    actor.prevY = spot.y;
+    actor.chasing = false;
+    actor.lostSight = 0;
   }
 }
 
@@ -317,50 +355,87 @@ export function monsterSeesHero(world: WorldMap, mx: number, my: number, hx: num
   const dy = hy - my;
   if (dx * dx + dy * dy > MONSTER_SIGHT * MONSTER_SIGHT) return false;
   if (dx === 0 && dy === 0) return true;
-  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * 2));
   for (let i = 1; i < steps; i++) {
-    const x = Math.round(mx + (dx * i) / steps);
-    const y = Math.round(my + (dy * i) / steps);
-    if (x === mx && y === my) continue;
-    if (x === hx && y === hy) continue;
+    const x = mx + (dx * i) / steps;
+    const y = my + (dy * i) / steps;
+    if (tileIndex(x) === tileIndex(mx) && tileIndex(y) === tileIndex(my)) continue;
+    if (tileIndex(x) === tileIndex(hx) && tileIndex(y) === tileIndex(hy)) continue;
     if (sightBlocked(world, x, y)) return false;
   }
   return true;
 }
 
 function occupiedByMonster(sim: Sim, x: number, y: number, ignoreKey: string): boolean {
-  return sim.monsters.some((actor) => actor.alive && actor.key !== ignoreKey && actor.x === x && actor.y === y);
+  return sim.monsters.some((actor) => actor.alive && actor.key !== ignoreKey && dist(actor.x, actor.y, x, y) < 0.62);
 }
 
-function chaseStep(sim: Sim, actor: MonsterActor): void {
+function dropChase(actor: MonsterActor): void {
+  actor.chasing = false;
+  actor.lostSight = 0;
+}
+
+function clearChases(sim: Sim): void {
+  for (const actor of sim.monsters) dropChase(actor);
+}
+
+function chaseToward(sim: Sim, actor: MonsterActor): void {
   const h = hero(sim);
-  const options = [{ x: actor.x, y: actor.y }];
-  for (const [dx, dy] of STEP_DIRS) options.push({ x: actor.x + dx, y: actor.y + dy });
-  let best: { x: number; y: number; dist: number } | null = null;
-  const here = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
-  for (const option of options) {
-    if (!monsterGround(sim.world, option.x, option.y)) continue;
-    if (option.x === h.x && option.y === h.y) continue;
-    if (occupiedByMonster(sim, option.x, option.y, actor.key)) continue;
-    const dist = Math.abs(option.x - h.x) + Math.abs(option.y - h.y);
-    if (dist > here) continue;
-    if (!best || dist < best.dist) best = { x: option.x, y: option.y, dist };
+  const gap = dist(actor.x, actor.y, h.x, h.y);
+  if (gap <= COMBAT_RANGE) return;
+  const step = Math.min(CHASE_SPEED, gap - COMBAT_RANGE * 0.72);
+  const heading = Math.atan2(h.y - actor.y, h.x - actor.x);
+  const nx = actor.x + Math.cos(heading) * step;
+  const ny = actor.y + Math.sin(heading) * step;
+  const slid = trySlide(sim.world, actor.x, actor.y, nx, ny);
+  if (!monsterGround(sim.world, slid.x, slid.y) || occupiedByMonster(sim, slid.x, slid.y, actor.key)) {
+    const side = heading + Math.PI / 2;
+    const left = trySlide(sim.world, actor.x, actor.y, actor.x + Math.cos(side) * step, actor.y + Math.sin(side) * step);
+    const right = trySlide(sim.world, actor.x, actor.y, actor.x - Math.cos(side) * step, actor.y - Math.sin(side) * step);
+    const leftOk = monsterGround(sim.world, left.x, left.y) && !occupiedByMonster(sim, left.x, left.y, actor.key);
+    const rightOk = monsterGround(sim.world, right.x, right.y) && !occupiedByMonster(sim, right.x, right.y, actor.key);
+    if (leftOk && (!rightOk || dist(left.x, left.y, h.x, h.y) <= dist(right.x, right.y, h.x, h.y))) {
+      actor.x = left.x;
+      actor.y = left.y;
+    } else if (rightOk) {
+      actor.x = right.x;
+      actor.y = right.y;
+    }
+    return;
   }
-  if (!best) return;
-  actor.x = best.x;
-  actor.y = best.y;
+  actor.x = slid.x;
+  actor.y = slid.y;
 }
 
 function chaseSeenHero(sim: Sim): void {
   const h = hero(sim);
-  if (inVillage(sim.world, h.x, h.y) || isInsideHouse(sim.world, h.x, h.y)) return;
-  if (sim.mode !== "explore") return;
-  const seers = sim.monsters
-    .filter((actor) => actor.alive && monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y))
-    .sort((a, b) => (Math.abs(a.x - h.x) + Math.abs(a.y - h.y)) - (Math.abs(b.x - h.x) + Math.abs(b.y - h.y)));
-  for (const actor of seers) {
-    if (adjacent(h, actor)) continue;
-    chaseStep(sim, actor);
+  if (inVillage(sim.world, h.x, h.y) || isInsideHouse(sim.world, h.x, h.y)) {
+    clearChases(sim);
+    return;
+  }
+  if (sim.mode === "direct" || sim.mode === "turns" || sim.mode === "village" || sim.mode === "shop") {
+    clearChases(sim);
+    return;
+  }
+  for (const actor of sim.monsters) {
+    if (!actor.alive) {
+      dropChase(actor);
+      continue;
+    }
+    const sees = monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y);
+    if (sees) {
+      actor.chasing = true;
+      actor.lostSight = 0;
+    } else if (actor.chasing) {
+      actor.lostSight += 1;
+      if (actor.lostSight > LOST_SIGHT_LIMIT) dropChase(actor);
+    }
+    if (!actor.chasing) continue;
+    if (dist(h.x, h.y, actor.x, actor.y) > MONSTER_SIGHT + 8) {
+      dropChase(actor);
+      continue;
+    }
+    chaseToward(sim, actor);
   }
   keepMonstersWild(sim.world, sim.monsters);
 }
@@ -370,18 +445,18 @@ function adjacentThreat(sim: Sim): MonsterActor | null {
   let best: MonsterActor | null = null;
   let bestDist = Infinity;
   for (const actor of sim.monsters) {
-    if (!actor.alive || !adjacent(h, actor)) continue;
-    if (!monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y) && (actor.x !== h.x || actor.y !== h.y)) continue;
-    const dist = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
-    if (dist >= bestDist) continue;
+    if (!actor.alive || !inCombatRange(h, actor)) continue;
+    if (!actor.chasing && !monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y) && dist(actor.x, actor.y, h.x, h.y) > 0.2) continue;
+    const gap = dist(actor.x, actor.y, h.x, h.y);
+    if (gap >= bestDist) continue;
     best = actor;
-    bestDist = dist;
+    bestDist = gap;
   }
   return best;
 }
 
 function engageAdjacent(sim: Sim): void {
-  if (sim.mode !== "explore") return;
+  if (sim.mode !== "explore" && sim.mode !== "returning") return;
   if (sim.battle && sim.battle.holdUntil > sim.tick) return;
   const h = hero(sim);
   if (villageDistance(sim.world, h.x, h.y) <= 14 || inVillage(sim.world, h.x, h.y)) return;
@@ -405,10 +480,10 @@ export function createSim(save: SaveBlob): Sim {
   save.metNpcs ??= [];
   const monsters: MonsterActor[] = [];
   for (const actor of [
-    ...spawnMonsters(save.worldSeed, world, save.hero.x, save.hero.y, 0, 6, 14, 10, save.hero.level),
-    ...spawnMonsters(save.worldSeed, world, save.hero.x, save.hero.y, 40, 12, 26, 12, save.hero.level),
+    ...spawnMonsters(save.worldSeed, world, tileIndex(save.hero.x), tileIndex(save.hero.y), 0, 6, 14, 10, save.hero.level),
+    ...spawnMonsters(save.worldSeed, world, tileIndex(save.hero.x), tileIndex(save.hero.y), 40, 12, 26, 12, save.hero.level),
   ]) {
-    if (monsters.some((entry) => entry.x === actor.x && entry.y === actor.y)) continue;
+    if (monsters.some((entry) => dist(entry.x, entry.y, actor.x, actor.y) < 0.7)) continue;
     monsters.push(actor);
   }
   keepMonstersWild(world, monsters);
@@ -436,6 +511,10 @@ export function createSim(save: SaveBlob): Sim {
     wanderAge: 0,
     lastDx: 0,
     lastDy: 0,
+    course: null,
+    heroFromX: save.hero.x,
+    heroFromY: save.hero.y,
+    drawBlend: 1,
     leavingVillage: true,
     questPatience: 0,
     returnVillage: { x: VILLAGE_X, y: VILLAGE_Y },
@@ -561,11 +640,13 @@ function foeWithin(sim: Sim, range: number): MonsterActor | null {
 function fogScore(explored: FogMap, x: number, y: number): number {
   let score = 0;
   const r2 = VISION * VISION;
+  const ox = tileIndex(x);
+  const oy = tileIndex(y);
   for (let dy = -VISION; dy <= VISION; dy += 2) {
     for (let dx = -VISION; dx <= VISION; dx += 2) {
       if (dx * dx + dy * dy > r2) continue;
-      const nx = x + dx;
-      const ny = y + dy;
+      const nx = ox + dx;
+      const ny = oy + dy;
       if (!inBounds(nx, ny)) continue;
       if (!isExplored(explored, nx, ny)) score += 1;
     }
@@ -575,7 +656,9 @@ function fogScore(explored: FogMap, x: number, y: number): number {
 
 function trailHits(sim: Sim, x: number, y: number): number {
   let hits = 0;
-  for (const step of sim.trail) if (step.x === x && step.y === y) hits += 1;
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  for (const step of sim.trail) if (tileIndex(step.x) === tx && tileIndex(step.y) === ty) hits += 1;
   return hits;
 }
 
@@ -604,7 +687,7 @@ function isFrontier(explored: FogMap, x: number, y: number): boolean {
 }
 
 function frontierGoals(sim: Sim): Array<{ x: number; y: number; dist: number }> {
-  const h = hero(sim);
+  const h = heroTile(sim);
   const seen = new Set<string>([`${h.x},${h.y}`]);
   const queue: Array<{ x: number; y: number; dist: number }> = [{ x: h.x, y: h.y, dist: 0 }];
   let head = 0;
@@ -651,26 +734,63 @@ function pickWanderGoal(sim: Sim): { x: number; y: number } {
     const picked = (pool.length > 0 ? pool : scored)[0]!;
     return { x: picked.x, y: picked.y };
   }
+  const tile = heroTile(sim);
   for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]] as const) {
-    const tx = h.x + dx * 16;
-    const ty = h.y + dy * 16;
+    const tx = tile.x + dx * 16;
+    const ty = tile.y + dy * 16;
     if (!walkable(sim.world, tx, ty)) continue;
     if (trailHits(sim, tx, ty) > 0) continue;
     return { x: tx, y: ty };
   }
-  return { x: h.x, y: h.y };
+  return { x: tile.x, y: tile.y };
+}
+
+function courseStillGood(sim: Sim, tx: number, ty: number): boolean {
+  const course = sim.course;
+  const h = hero(sim);
+  if (!course) return false;
+  if (dist(course.goalX, course.goalY, tx, ty) > 0.4) return false;
+  if (course.distance <= 0.04) return false;
+  if (!canStand(sim.world, course.destX, course.destY) && !walkable(sim.world, course.destX, course.destY)) return false;
+  const remain = dist(h.x, h.y, course.destX, course.destY);
+  return remain > 0.04;
 }
 
 function walkTo(sim: Sim, tx: number, ty: number): boolean {
   const h = hero(sim);
-  if (h.x === tx && h.y === ty) return false;
-  const step = planHeroStep(sim.world, sim.explored, h.x, h.y, tx, ty);
-  if (step.x === h.x && step.y === h.y) return false;
-  if (!walkable(sim.world, step.x, step.y)) return false;
-  sim.lastDx = step.x - h.x;
-  sim.lastDy = step.y - h.y;
-  h.x = step.x;
-  h.y = step.y;
+  if (arrivedAt(h.x, h.y, tx, ty)) {
+    sim.course = null;
+    return false;
+  }
+  if (!courseStillGood(sim, tx, ty)) {
+    sim.course = planHeroCourse(sim.world, sim.explored, h.x, h.y, tx, ty);
+  }
+  const course = sim.course;
+  if (!course || course.distance <= 0.02) return false;
+  const step = Math.min(HERO_SPEED, dist(h.x, h.y, course.destX, course.destY), Math.max(0.08, course.distance));
+  const nx = h.x + Math.cos(course.heading) * step;
+  const ny = h.y + Math.sin(course.heading) * step;
+  const slid = trySlide(sim.world, h.x, h.y, nx, ny);
+  if (slid.x === h.x && slid.y === h.y) {
+    sim.course = planHeroCourse(sim.world, sim.explored, h.x, h.y, tx, ty);
+    const retry = sim.course;
+    if (!retry) return false;
+    const retryStep = Math.min(HERO_SPEED, dist(h.x, h.y, retry.destX, retry.destY));
+    const rx = h.x + Math.cos(retry.heading) * retryStep;
+    const ry = h.y + Math.sin(retry.heading) * retryStep;
+    const again = trySlide(sim.world, h.x, h.y, rx, ry);
+    if (again.x === h.x && again.y === h.y) return false;
+    sim.lastDx = again.x - h.x;
+    sim.lastDy = again.y - h.y;
+    h.x = again.x;
+    h.y = again.y;
+    return true;
+  }
+  sim.lastDx = slid.x - h.x;
+  sim.lastDy = slid.y - h.y;
+  h.x = slid.x;
+  h.y = slid.y;
+  if (arrivedAt(h.x, h.y, course.destX, course.destY, 0.12)) sim.course = null;
   return true;
 }
 
@@ -681,7 +801,7 @@ function stepQuest(sim: Sim, tx: number, ty: number): boolean {
 function wanderExplore(sim: Sim): void {
   const h = hero(sim);
   const goal = sim.wanderGoal;
-  const arrived = Boolean(goal && h.x === goal.x && h.y === goal.y);
+  const arrived = Boolean(goal && arrivedAt(h.x, h.y, goal.x, goal.y));
   const staleFog = Boolean(goal && sim.wanderAge > 8 && fogScore(sim.explored, goal.x, goal.y) === 0);
   const looping = sim.trail.length >= 8 && recentUnique(sim, 8) < 4;
   if (!goal || arrived || staleFog || looping || sim.wanderAge > 56) {
@@ -757,13 +877,17 @@ function currentWildGoal(sim: Sim): { x: number; y: number } | null {
 function rememberTrail(sim: Sim): void {
   const h = hero(sim);
   const last = sim.trail[sim.trail.length - 1];
-  if (last && last.x === h.x && last.y === h.y) return;
+  if (last && dist(last.x, last.y, h.x, h.y) < 0.45) return;
   sim.trail.push({ x: h.x, y: h.y });
   if (sim.trail.length > TRAIL_LIMIT) sim.trail.shift();
 }
 
 function adjacent(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
-  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y) <= 1;
+  return dist(a.x, a.y, b.x, b.y) <= COMBAT_RANGE;
+}
+
+function inCombatRange(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+  return adjacent(a, b);
 }
 
 function weaponPower(h: Hero): number {
@@ -896,6 +1020,8 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   sim.targetKey = null;
   sim.turn = null;
   sim.resumeWalk = true;
+  sim.course = null;
+  clearChases(sim);
 }
 
 function wound(sim: Sim, amount: number): void {
@@ -1159,9 +1285,9 @@ function beginShopVisit(sim: Sim): boolean {
 
 function walkShop(sim: Sim, tx: number, ty: number): boolean {
   const h = hero(sim);
-  if (h.x === tx && h.y === ty) return true;
+  if (arrivedAt(h.x, h.y, tx, ty, 0.28)) return true;
   walkTo(sim, tx, ty);
-  return h.x === tx && h.y === ty;
+  return arrivedAt(h.x, h.y, tx, ty, 0.28);
 }
 
 function planShopTrade(sim: Sim): void {
@@ -1390,7 +1516,7 @@ function visitHouse(sim: Sim): boolean {
     sim.houseTarget = null;
     return false;
   }
-  if (h.x === sim.houseTarget.x && h.y === sim.houseTarget.y) {
+  if (arrivedAt(h.x, h.y, sim.houseTarget.x, sim.houseTarget.y, 0.28)) {
     if (!sim.enteredHouse) {
       sim.enteredHouse = true;
       sim.houseUntil = sim.tick + 6;
@@ -1518,7 +1644,7 @@ function returning(sim: Sim): void {
   const h = hero(sim);
   const target = sim.returnVillage ?? nearestFoundVillage(sim);
   if (sim.returnKind === "npc") {
-    if (Math.abs(h.x - target.x) + Math.abs(h.y - target.y) <= 1) {
+    if (dist(h.x, h.y, target.x, target.y) <= 1.2) {
       meetWildNpc(sim);
       sim.mode = "explore";
       sim.returnKind = "village";
@@ -1530,7 +1656,7 @@ function returning(sim: Sim): void {
     }
     return;
   }
-  if (h.x === target.x && h.y === target.y) {
+  if (arrivedAt(h.x, h.y, target.x, target.y, 0.35) || (inVillage(sim.world, h.x, h.y) && villageAt(sim.world, h.x, h.y)?.x === target.x && villageAt(sim.world, h.x, h.y)?.y === target.y && dist(h.x, h.y, target.x, target.y) <= 1.4)) {
     sim.mode = "village";
     return;
   }
@@ -1544,6 +1670,13 @@ export function stepSim(sim: Sim): void {
   sim.tick += 1;
   const fromX = hero(sim).x;
   const fromY = hero(sim).y;
+  sim.heroFromX = fromX;
+  sim.heroFromY = fromY;
+  sim.drawBlend = 0;
+  for (const actor of sim.monsters) {
+    actor.prevX = actor.x;
+    actor.prevY = actor.y;
+  }
   refreshMonsters(sim);
   keepMonstersWild(sim.world, sim.monsters);
   for (const actor of sim.monsters) {
@@ -1593,13 +1726,14 @@ export function stepSim(sim: Sim): void {
     sim.battle = null;
   }
   h.mp = Math.min(h.maxMp, h.mp + (sim.tick % 4 === 0 ? 1 : 0));
-  if (h.x === fromX && h.y === fromY) {
+  if (dist(h.x, h.y, fromX, fromY) < 0.01) {
     sim.lastDx = 0;
     sim.lastDy = 0;
   } else if (sim.lastDx === 0 && sim.lastDy === 0) {
     sim.lastDx = h.x - fromX;
     sim.lastDy = h.y - fromY;
   }
+  sim.drawBlend = 1;
 }
 
 export function modeLabel(mode: CombatMode): string {

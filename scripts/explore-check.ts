@@ -2,7 +2,7 @@ import { createSave, emptyAttributes } from "../game/hero";
 import { countExplored, emptyExplored, revealAround } from "../game/fog";
 import { createSim, stepSim } from "../game/sim";
 import { astarPath, astarStep as stepToward } from "../game/path";
-import { generateWorld, hasTree, villageDistance, VILLAGE_X, VILLAGE_Y, walkable } from "../game/world";
+import { canStand, generateWorld, hasTree, villageDistance, VILLAGE_X, VILLAGE_Y, walkable } from "../game/world";
 import { regionIndexAt } from "../game/regions";
 import { rngFrom } from "../game/rng";
 
@@ -52,8 +52,8 @@ function smartRun(seed: number, ticks: number) {
     stepSim(sim);
     const hero = sim.save.hero;
     const step = Math.abs(hero.x - before.x) + Math.abs(hero.y - before.y);
-    if (step > 1) randomStep = true;
-    if (hasTree(sim.world, hero.x, hero.y)) throw new Error(`hero stood on a tree on seed ${seed}`);
+    if (step > 1.45) randomStep = true;
+    if (!canStand(sim.world, hero.x, hero.y) || hasTree(sim.world, hero.x + 0.5, hero.y + 0.5)) throw new Error(`hero stood on a tree on seed ${seed}`);
     if (villageDistance(sim.world, hero.x, hero.y) > 16) {
       leftVillage = true;
       if (leftAt < 0) leftAt = i;
@@ -62,7 +62,7 @@ function smartRun(seed: number, ticks: number) {
     maxRegion = Math.max(maxRegion, regionIndexAt(hero.x, hero.y));
     if ((sim.save.metNpcs ?? []).length > 0) metWild = true;
     if (hero.kills > 0) fought = true;
-    if (leftVillage && hero.villageVisits > 1 && (sim.save.foundVillages ?? []).some((village) => village.x === hero.x && village.y === hero.y)) returned = true;
+    if (leftVillage && hero.villageVisits > 1 && (sim.save.foundVillages ?? []).some((village) => Math.hypot(village.x - hero.x, village.y - hero.y) <= 1.4)) returned = true;
     if (hero.hp < 1) throw new Error(`hero died on seed ${seed}`);
     if (i === 200) exploredAt200 = countExplored(sim.explored);
     if (i === 800) exploredAt800 = countExplored(sim.explored);
@@ -113,7 +113,7 @@ for (const row of rows) {
     throw new Error(`seed ${row.seed} explored area stopped growing`);
   }
   if (row.randomStep) {
-    throw new Error(`seed ${row.seed} moved more than one tile in a tick`);
+    throw new Error(`seed ${row.seed} jumped farther than a continuous walk`);
   }
   if (!row.metWild) {
     throw new Error(`seed ${row.seed} never met a wilderness NPC`);

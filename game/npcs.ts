@@ -50,7 +50,7 @@ export function wildNpcByName(world: WorldMap, name: string): WildNpc | null {
 
 export function wildNpcAt(world: WorldMap, x: number, y: number, radius = 1): WildNpc | null {
   for (const npc of wildNpcs(world)) {
-    if (Math.abs(npc.x - x) + Math.abs(npc.y - y) <= radius) return npc;
+    if (Math.hypot(npc.x - x, npc.y - y) <= radius + 0.2) return npc;
   }
   return null;
 }

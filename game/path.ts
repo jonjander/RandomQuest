@@ -1,5 +1,5 @@
 import { isExplored, type FogMap } from "./fog";
-import { findNearestWalkable, inBounds, walkable, type WorldMap } from "./world";
+import { canStand, findNearestWalkable, inBounds, tileIndex, walkable, type WorldMap } from "./world";
 
 const DIRS = [
   [1, 0],
@@ -96,23 +96,27 @@ export function astarPath(
     limit?: number;
   },
 ): Point[] | null {
-  const goal = walkable(world, tx, ty) ? { x: tx, y: ty } : findNearestWalkable(world, tx, ty);
-  if (x === goal.x && y === goal.y) return [];
+  const sx = tileIndex(x);
+  const sy = tileIndex(y);
+  const gx = tileIndex(tx);
+  const gy = tileIndex(ty);
+  const goal = walkable(world, gx, gy) ? { x: gx, y: gy } : findNearestWalkable(world, gx, gy);
+  if (sx === goal.x && sy === goal.y) return [];
   const known = options?.known;
   const unknownWalkable = Boolean(options?.unknownWalkable);
   const limit = options?.limit ?? 9000;
   const open = new MinHeap();
   const prev = new Map<string, string>();
   const bestG = new Map<string, number>();
-  open.push({ x, y, g: 0, f: manhattan(x, y, goal.x, goal.y) });
-  prev.set(keyOf(x, y), keyOf(x, y));
-  bestG.set(keyOf(x, y), 0);
+  open.push({ x: sx, y: sy, g: 0, f: manhattan(sx, sy, goal.x, goal.y) });
+  prev.set(keyOf(sx, sy), keyOf(sx, sy));
+  bestG.set(keyOf(sx, sy), 0);
   let seen = 0;
   while (open.size > 0 && seen < limit) {
     const current = open.pop()!;
     seen += 1;
     if (current.x === goal.x && current.y === goal.y) {
-      return reconstruct(prev, { x, y }, goal);
+      return reconstruct(prev, { x: sx, y: sy }, goal);
     }
     for (const [dx, dy] of DIRS) {
       const nx = current.x + dx;
@@ -222,21 +226,25 @@ export function planHeroPath(
   tx: number,
   ty: number,
 ): Point[] {
-  const goalKnown = isExplored(explored, tx, ty);
+  const sx = tileIndex(x);
+  const sy = tileIndex(y);
+  const gx = tileIndex(tx);
+  const gy = tileIndex(ty);
+  const goalKnown = isExplored(explored, gx, gy);
   if (goalKnown) {
-    const knownPath = astarPath(world, x, y, tx, ty, { known: explored, limit: 12000 });
+    const knownPath = astarPath(world, sx, sy, gx, gy, { known: explored, limit: 12000 });
     if (knownPath) return knownPath;
   }
-  const frontier = pickFrontier(world, explored, x, y, tx, ty);
+  const frontier = pickFrontier(world, explored, sx, sy, gx, gy);
   if (frontier) {
-    if (frontier.x === x && frontier.y === y) {
-      const into = stepIntoUnknown(world, explored, x, y, tx, ty);
+    if (frontier.x === sx && frontier.y === sy) {
+      const into = stepIntoUnknown(world, explored, sx, sy, gx, gy);
       return into ? [into] : [];
     }
-    const toFrontier = astarPath(world, x, y, frontier.x, frontier.y, { known: explored, limit: 12000 });
+    const toFrontier = astarPath(world, sx, sy, frontier.x, frontier.y, { known: explored, limit: 12000 });
     if (toFrontier && toFrontier.length > 0) return toFrontier;
   }
-  const optimistic = astarPath(world, x, y, tx, ty, { known: explored, unknownWalkable: true, limit: 12000 });
+  const optimistic = astarPath(world, sx, sy, gx, gy, { known: explored, unknownWalkable: true, limit: 12000 });
   if (optimistic && optimistic.length > 0) {
     const clipped: Point[] = [];
     for (const step of optimistic) {
@@ -257,5 +265,74 @@ export function planHeroStep(
   ty: number,
 ): Point {
   const path = planHeroPath(world, explored, x, y, tx, ty);
-  return path[0] ?? { x, y };
+  return path[0] ?? { x: tileIndex(x), y: tileIndex(y) };
+}
+
+export type HeroCourse = {
+  heading: number;
+  distance: number;
+  destX: number;
+  destY: number;
+  goalX: number;
+  goalY: number;
+};
+
+function lineClear(world: WorldMap, x0: number, y0: number, x1: number, y1: number): boolean {
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.max(1, Math.ceil(dist / 0.2));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const x = x0 + (x1 - x0) * t;
+    const y = y0 + (y1 - y0) * t;
+    if (!canStand(world, x, y)) return false;
+  }
+  return true;
+}
+
+function courseToward(x: number, y: number, destX: number, destY: number, goalX: number, goalY: number): HeroCourse {
+  const dx = destX - x;
+  const dy = destY - y;
+  const distance = Math.hypot(dx, dy);
+  return {
+    heading: distance > 0 ? Math.atan2(dy, dx) : 0,
+    distance,
+    destX,
+    destY,
+    goalX,
+    goalY,
+  };
+}
+
+export function planHeroCourse(
+  world: WorldMap,
+  explored: FogMap,
+  x: number,
+  y: number,
+  tx: number,
+  ty: number,
+): HeroCourse | null {
+  const goalX = tx;
+  const goalY = ty;
+  if (Math.hypot(tx - x, ty - y) <= 0.18) return null;
+  if (lineClear(world, x, y, tx, ty)) return courseToward(x, y, tx, ty, goalX, goalY);
+  const path = planHeroPath(world, explored, x, y, tx, ty);
+  if (path.length === 0) {
+    const nx = tx;
+    const ny = ty;
+    if (lineClear(world, x, y, nx, ny)) return courseToward(x, y, nx, ny, goalX, goalY);
+    return null;
+  }
+  let dest = path[0]!;
+  for (let i = path.length - 1; i >= 0; i--) {
+    const point = path[i]!;
+    if (lineClear(world, x, y, point.x, point.y)) {
+      dest = point;
+      break;
+    }
+  }
+  if (Math.hypot(dest.x - x, dest.y - y) <= 0.04 && path.length > 1) dest = path[1]!;
+  if (!canStand(world, dest.x, dest.y) && walkable(world, dest.x, dest.y)) {
+    dest = { x: dest.x, y: dest.y };
+  }
+  return courseToward(x, y, dest.x, dest.y, goalX, goalY);
 }

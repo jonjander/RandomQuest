@@ -149,7 +149,8 @@ export function noteFetch(save: SaveBlob, x: number, y: number): string[] {
   const hero = save.hero;
   for (const quest of ensureQuests(save)) {
     if (quest.kind !== "fetch" || quest.complete) continue;
-    const onCache = quest.cacheX === x && quest.cacheY === y;
+    const onCache = quest.cacheX !== null && quest.cacheY !== null
+      && Math.hypot(quest.cacheX - x, quest.cacheY - y) <= 0.45;
     const carried = hero.inventory.some((slot) => slot.itemId === quest.targetId && slot.qty > 0);
     if (!onCache && !carried) continue;
     if (onCache && !carried) {

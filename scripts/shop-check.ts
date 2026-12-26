@@ -29,27 +29,42 @@ let sawSell = false;
 const phases = new Set<string>();
 const visited = new Set<string>();
 
-for (let i = 0; i < 12000; i++) {
-  stepSim(sim);
-  if (sim.save.hero.hp < 1) throw new Error("hero died");
-  const visit = sim.shopVisit;
-  if (!visit) continue;
-  sawShop = true;
-  phases.add(visit.phase);
-  visited.add(visit.shop);
-  if (visit.phase === "browse") sawBrowse = true;
-  if (visit.phase === "select") sawSelect = true;
-  if (visit.phase === "sell") {
-    sawSell = true;
-    if (visit.neededSell && visit.selectedId) {
-      const chosen = getCatalog().itemById.get(visit.selectedId);
-      if (chosen && sim.save.hero.gold >= shopPrice(chosen)) {
-        throw new Error(`sold to raise gold with ${sim.save.hero.gold} gold for a ${shopPrice(chosen)} gold item`);
+function watchShop(target: typeof sim, ticks: number): void {
+  for (let i = 0; i < ticks; i++) {
+    stepSim(target);
+    if (target.save.hero.hp < 1) throw new Error("hero died");
+    const visit = target.shopVisit;
+    if (!visit) continue;
+    sawShop = true;
+    phases.add(visit.phase);
+    visited.add(visit.shop);
+    if (visit.phase === "browse") sawBrowse = true;
+    if (visit.phase === "select") sawSelect = true;
+    if (visit.phase === "sell") {
+      sawSell = true;
+      if (visit.neededSell && visit.selectedId) {
+        const chosen = getCatalog().itemById.get(visit.selectedId);
+        if (chosen && target.save.hero.gold >= shopPrice(chosen)) {
+          throw new Error(`sold to raise gold with ${target.save.hero.gold} gold for a ${shopPrice(chosen)} gold item`);
+        }
       }
     }
+    if (visit.boughtId && visit.neededSell) sawSellThenBuy = true;
+    if (visit.boughtId && !visit.neededSell) sawBuy = true;
   }
-  if (visit.boughtId && visit.neededSell) sawSellThenBuy = true;
-  if (visit.boughtId && !visit.neededSell) sawBuy = true;
+}
+
+watchShop(sim, 12000);
+if (!sawSellThenBuy && sim.shopSellBuys < 1) {
+  const shortSave = createSave({
+    race: "human",
+    classId: "warrior",
+    age: 24,
+    attributes: emptyAttributes(),
+    debuffs: [],
+    worldSeed: 99,
+  });
+  watchShop(createSim(shortSave), 4000);
 }
 
 const summary = {

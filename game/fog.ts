@@ -1,4 +1,4 @@
-import { inBounds } from "./world";
+import { inBounds, tileIndex } from "./world";
 
 export const VISION = 16;
 const CHUNK = 32;
@@ -27,20 +27,24 @@ export function emptyExplored(): FogMap {
 }
 
 export function isExplored(explored: FogMap, x: number, y: number): boolean {
-  if (!inBounds(x, y)) return false;
-  const chunk = explored.chunks.get(chunkKey(chunkCoord(x), chunkCoord(y)));
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  if (!inBounds(tx, ty)) return false;
+  const chunk = explored.chunks.get(chunkKey(chunkCoord(tx), chunkCoord(ty)));
   if (!chunk) return false;
-  return chunk[localIndex(x, y)] === 1;
+  return chunk[localIndex(tx, ty)] === 1;
 }
 
 function markExplored(explored: FogMap, x: number, y: number): boolean {
-  const key = chunkKey(chunkCoord(x), chunkCoord(y));
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  const key = chunkKey(chunkCoord(tx), chunkCoord(ty));
   let chunk = explored.chunks.get(key);
   if (!chunk) {
     chunk = new Uint8Array(CHUNK * CHUNK);
     explored.chunks.set(key, chunk);
   }
-  const index = localIndex(x, y);
+  const index = localIndex(tx, ty);
   if (chunk[index]) return false;
   chunk[index] = 1;
   explored.count += 1;
@@ -49,12 +53,14 @@ function markExplored(explored: FogMap, x: number, y: number): boolean {
 
 export function revealAround(explored: FogMap, cx: number, cy: number, radius = VISION): number {
   let added = 0;
+  const ox = tileIndex(cx);
+  const oy = tileIndex(cy);
   const r2 = radius * radius;
-  for (let y = cy - radius; y <= cy + radius; y++) {
-    for (let x = cx - radius; x <= cx + radius; x++) {
+  for (let y = oy - radius; y <= oy + radius; y++) {
+    for (let x = ox - radius; x <= ox + radius; x++) {
       if (!inBounds(x, y)) continue;
-      const dx = x - cx;
-      const dy = y - cy;
+      const dx = x - ox;
+      const dy = y - oy;
       if (dx * dx + dy * dy > r2) continue;
       if (markExplored(explored, x, y)) added += 1;
     }

@@ -57,7 +57,7 @@ const after = {
   visits: resumed.save.hero.villageVisits,
 };
 
-if (after.x !== before.x || after.y !== before.y) {
+if (Math.abs(after.x - before.x) > 0.001 || Math.abs(after.y - before.y) > 0.001) {
   throw new Error(`reload moved the hero from ${before.x},${before.y} to ${after.x},${after.y}`);
 }
 if (after.x === VILLAGE_X && after.y === VILLAGE_Y) {

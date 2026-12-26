@@ -1197,8 +1197,29 @@ function drawHouseFront(
   drawRoof(ctx, house, camX, camY, sim.tick);
 }
 
-export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number, viewH: number): void {
+function drawBlend(sim: Sim): number {
+  return Math.max(0, Math.min(1, sim.drawBlend ?? 1));
+}
+
+function heroDrawPos(sim: Sim): { x: number; y: number } {
+  const t = drawBlend(sim);
   const hero = sim.save.hero;
+  return {
+    x: (sim.heroFromX ?? hero.x) + (hero.x - (sim.heroFromX ?? hero.x)) * t,
+    y: (sim.heroFromY ?? hero.y) + (hero.y - (sim.heroFromY ?? hero.y)) * t,
+  };
+}
+
+function monsterDrawPos(sim: Sim, actor: Sim["monsters"][number]): { x: number; y: number } {
+  const t = drawBlend(sim);
+  return {
+    x: (actor.prevX ?? actor.x) + (actor.x - (actor.prevX ?? actor.x)) * t,
+    y: (actor.prevY ?? actor.y) + (actor.y - (actor.prevY ?? actor.y)) * t,
+  };
+}
+
+export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number, viewH: number): void {
+  const hero = heroDrawPos(sim);
   const zoom = viewW < 700 ? 2 : 3;
   const worldViewW = viewW / zoom;
   const worldViewH = viewH / zoom;
@@ -1297,14 +1318,15 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
   for (const actor of sim.monsters) {
     if (!actor.alive || !isExplored(sim.explored, actor.x, actor.y)) continue;
     if (inVillage(sim.world, actor.x, actor.y) || houseAt(sim.world, actor.x, actor.y)) continue;
-    const sx = actor.x * TILE - camX;
-    const sy = actor.y * TILE - camY;
+    const drawn = monsterDrawPos(sim, actor);
+    const sx = drawn.x * TILE - camX;
+    const sy = drawn.y * TILE - camY;
     if (sx < -TILE || sy < -TILE || sx > worldViewW + TILE || sy > worldViewH + TILE) continue;
-    layerActors.push({ x: actor.x, y: actor.y });
+    layerActors.push({ x: drawn.x, y: drawn.y });
     const def = getCatalog().monsterById.get(actor.defId);
     const foeFlash = combatFlash(sim, "foe", actor.key);
     pieces.push({
-      depth: actor.y + 0.3,
+      depth: drawn.y + 0.3,
       draw: () => {
         const ox = foeFlash ? 2 : 0;
         drawMonster(ctx, sx + ox, sy, Boolean(def?.elite), Boolean(def?.magic), def?.name ?? "");
@@ -1374,7 +1396,11 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
 
   drawHeroFx(ctx, sim, hero.x * TILE - camX, hero.y * TILE - camY);
   const foe = combatFoe(sim);
-  if (foe) drawFoeFx(ctx, sim, foe.x * TILE - camX, foe.y * TILE - camY);
+  if (foe) {
+    const foeActor = sim.monsters.find((entry) => entry.key === foe.key);
+    const drawnFoe = foeActor ? monsterDrawPos(sim, foeActor) : foe;
+    drawFoeFx(ctx, sim, drawnFoe.x * TILE - camX, drawnFoe.y * TILE - camY);
+  }
   drawCombatLifeBars(ctx, sim, camX, camY);
   ctx.restore();
 }
@@ -1426,8 +1452,9 @@ function drawCombatLifeBars(
   const hero = sim.save.hero;
   const heroFlash = combatFlash(sim, "hero");
   const pose = heroSprite(sim);
-  const hx = hero.x * TILE - camX + (heroFlash ? -2 : 0);
-  const hy = hero.y * TILE - camY;
+  const drawnHero = heroDrawPos(sim);
+  const hx = drawnHero.x * TILE - camX + (heroFlash ? -2 : 0);
+  const hy = drawnHero.y * TILE - camY;
   drawLifeBar(ctx, hx + 8, hy - 8 + pose.bob, hero.hp, hero.maxHp, "hero");
 
   const foe = combatFoe(sim);
@@ -1436,8 +1463,9 @@ function drawCombatLifeBars(
   if (!actor || !actor.alive) return;
   const def = getCatalog().monsterById.get(actor.defId);
   const foeFlash = combatFlash(sim, "foe", actor.key);
-  const fx = actor.x * TILE - camX + (foeFlash ? 2 : 0);
-  const fy = actor.y * TILE - camY;
+  const drawnFoe = monsterDrawPos(sim, actor);
+  const fx = drawnFoe.x * TILE - camX + (foeFlash ? 2 : 0);
+  const fy = drawnFoe.y * TILE - camY;
   drawLifeBar(ctx, fx + 8, fy - 6, actor.hp, Math.max(1, def?.hp ?? actor.hp), "foe");
 }
 
@@ -1871,8 +1899,9 @@ export function drawFullMap(ctx: CanvasRenderingContext2D, sim: Sim, camera: Map
       rect(ctx, sx, sy, Math.ceil(scale), Math.ceil(scale), color);
     }
   }
-  const hx = originX + sim.save.hero.x * scale;
-  const hy = originY + sim.save.hero.y * scale;
+  const drawn = heroDrawPos(sim);
+  const hx = originX + drawn.x * scale;
+  const hy = originY + drawn.y * scale;
   rect(ctx, hx + 1, hy + 1, Math.max(3, scale - 2), Math.max(3, scale - 2), "#d04040");
 }
 

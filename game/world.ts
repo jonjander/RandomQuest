@@ -54,8 +54,15 @@ export type WorldMap = {
   biomes?: Map<string, BiomeId>;
 };
 
+export function tileIndex(value: number): number {
+  return Math.floor(value);
+}
+
 export function inBounds(x: number, y: number): boolean {
-  return Number.isInteger(x) && Number.isInteger(y) && Math.abs(x) <= WORLD_LIMIT && Math.abs(y) <= WORLD_LIMIT;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  return Math.abs(tx) <= WORLD_LIMIT && Math.abs(ty) <= WORLD_LIMIT;
 }
 
 export function pathVillages(): Village[] {
@@ -69,15 +76,19 @@ export function villageInCell(seed: number, cx: number, cy: number): Village | n
 
 export function villagesNear(world: WorldMap, x: number, y: number, cellRadius = 1): Village[] {
   void world;
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
   const reach = Math.max(1, cellRadius) * VILLAGE_SPACING + 24;
-  return pathVillages().filter((village) => Math.abs(village.x - x) + Math.abs(village.y - y) <= reach);
+  return pathVillages().filter((village) => Math.abs(village.x - tx) + Math.abs(village.y - ty) <= reach);
 }
 
 export function villageAt(world: WorldMap, x: number, y: number): Village | null {
   void world;
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
   for (const village of pathVillages()) {
-    const dx = x - village.x;
-    const dy = y - village.y;
+    const dx = tx - village.x;
+    const dy = ty - village.y;
     if (dx * dx + dy * dy <= 121) return village;
   }
   return null;
@@ -85,10 +96,12 @@ export function villageAt(world: WorldMap, x: number, y: number): Village | null
 
 export function nearestVillage(world: WorldMap, x: number, y: number): Village {
   void world;
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
   let best = pathVillages()[0]!;
-  let bestDist = Math.abs(x - best.x) + Math.abs(y - best.y);
+  let bestDist = Math.abs(tx - best.x) + Math.abs(ty - best.y);
   for (const village of pathVillages()) {
-    const dist = Math.abs(x - village.x) + Math.abs(y - village.y);
+    const dist = Math.abs(tx - village.x) + Math.abs(ty - village.y);
     if (dist < bestDist) {
       best = village;
       bestDist = dist;
@@ -156,6 +169,8 @@ function lakeAt(seed: number, x: number, y: number): boolean {
 }
 
 export function onRoad(x: number, y: number): boolean {
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
   const villages = pathVillages();
   for (let i = 0; i < villages.length - 1; i++) {
     const a = villages[i]!;
@@ -164,7 +179,7 @@ export function onRoad(x: number, y: number): boolean {
     for (let s = 0; s <= steps; s++) {
       const px = Math.round(a.x + ((b.x - a.x) * s) / steps);
       const py = Math.round(a.y + ((b.y - a.y) * s) / steps);
-      if (Math.abs(x - px) + Math.abs(y - py) <= 1) return true;
+      if (Math.abs(tx - px) + Math.abs(ty - py) <= 1) return true;
     }
   }
   return false;
@@ -211,38 +226,42 @@ function remember<T>(cache: Map<string, T> | undefined, key: string, value: T): 
 }
 
 export function biomeAt(world: WorldMap, x: number, y: number): BiomeId {
-  if (!inBounds(x, y)) return "coast";
-  const key = `${x},${y}`;
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  if (!inBounds(tx, ty)) return "coast";
+  const key = `${tx},${ty}`;
   const cached = world.biomes?.get(key);
   if (cached) return cached;
-  const biome = villageAt(world, x, y) ? "village" : biomeNoise(world.seed, x, y);
+  const biome = villageAt(world, tx, ty) ? "village" : biomeNoise(world.seed, tx, ty);
   return remember(world.biomes, key, biome);
 }
 
 export function tileAt(world: WorldMap, x: number, y: number): TileId {
-  if (!inBounds(x, y)) return 5;
-  const key = `${x},${y}`;
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  if (!inBounds(tx, ty)) return 5;
+  const key = `${tx},${ty}`;
   const cached = world.tiles?.get(key);
   if (cached !== undefined) return cached;
-  const village = villageAt(world, x, y);
+  const village = villageAt(world, tx, ty);
   let tile: TileId;
   if (village) {
     tile = 10;
     for (const house of housesOf(village)) {
-      const houseTileId = houseTile(house, x, y);
+      const houseTileId = houseTile(house, tx, ty);
       if (houseTileId !== null) {
         tile = houseTileId;
         break;
       }
     }
     if (tile === 10) {
-      if (x === village.x && y === village.y) tile = 6;
-      else if (x === village.x || y === village.y || y === village.y - 3 || y === village.y + 2) tile = 6;
+      if (tx === village.x && ty === village.y) tile = 6;
+      else if (tx === village.x || ty === village.y || ty === village.y - 3 || ty === village.y + 2) tile = 6;
     }
-  } else if (onRoad(x, y) && !lakeAt(world.seed, x, y)) {
+  } else if (onRoad(tx, ty) && !lakeAt(world.seed, tx, ty)) {
     tile = 6;
   } else {
-    tile = tileFor(biomeNoise(world.seed, x, y), world.seed, x, y);
+    tile = tileFor(biomeNoise(world.seed, tx, ty), world.seed, tx, ty);
   }
   return remember(world.tiles, key, tile);
 }
@@ -254,10 +273,12 @@ export function walkable(world: WorldMap, x: number, y: number): boolean {
 }
 
 export function houseAt(world: WorldMap, x: number, y: number): House | null {
-  const village = villageAt(world, x, y);
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  const village = villageAt(world, tx, ty);
   if (!village) return null;
   for (const house of housesOf(village)) {
-    if (x >= house.x && y >= house.y && x < house.x + house.w && y < house.y + house.h) return house;
+    if (tx >= house.x && ty >= house.y && tx < house.x + house.w && ty < house.y + house.h) return house;
   }
   return null;
 }
@@ -276,28 +297,30 @@ function hostsTree(tile: number): boolean {
 }
 
 export function hasTree(world: WorldMap, x: number, y: number): boolean {
-  const tile = tileAt(world, x, y);
-  const village = villageAt(world, x, y);
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  const tile = tileAt(world, tx, ty);
+  const village = villageAt(world, tx, ty);
   if (tile === 10 && village) {
-    return (x === village.x - 1 && y === village.y - 1)
-      || (x === village.x + 1 && y === village.y - 1)
-      || (x === village.x - 1 && y === village.y + 1)
-      || (x === village.x + 1 && y === village.y + 1);
+    return (tx === village.x - 1 && ty === village.y - 1)
+      || (tx === village.x + 1 && ty === village.y - 1)
+      || (tx === village.x - 1 && ty === village.y + 1)
+      || (tx === village.x + 1 && ty === village.y + 1);
   }
   if (!hostsTree(tile)) return false;
   const spacing = tile === 1 ? 3 : tile === 2 ? 4 : 6;
-  const cellX = Math.floor(x / spacing);
-  const cellY = Math.floor(y / spacing);
+  const cellX = Math.floor(tx / spacing);
+  const cellY = Math.floor(ty / spacing);
   const pick = Math.abs((cellX * 374761 + cellY * 668265 + world.seed * 91) | 0);
   const anchorX = cellX * spacing + (pick % spacing);
   const anchorY = cellY * spacing + (Math.floor(pick / spacing) % spacing);
-  if (x !== anchorX || y !== anchorY) return false;
+  if (tx !== anchorX || ty !== anchorY) return false;
   return hostsTree(tileAt(world, anchorX, anchorY));
 }
 
 export function villageDistance(world: WorldMap, x: number, y: number): number {
   const village = nearestVillage(world, x, y);
-  return Math.abs(x - village.x) + Math.abs(y - village.y);
+  return Math.abs(tileIndex(x) - village.x) + Math.abs(tileIndex(y) - village.y);
 }
 
 export function inVillage(world: WorldMap, x: number, y: number): boolean {
@@ -305,16 +328,41 @@ export function inVillage(world: WorldMap, x: number, y: number): boolean {
   return villageAt(world, x, y) !== null;
 }
 
+const STAND_INSET = 0.16;
+
+export function canStand(world: WorldMap, x: number, y: number): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const x0 = Math.floor(x + STAND_INSET);
+  const x1 = Math.floor(x + 1 - STAND_INSET);
+  const y0 = Math.floor(y + STAND_INSET);
+  const y1 = Math.floor(y + 1 - STAND_INSET);
+  for (let ty = y0; ty <= y1; ty++) {
+    for (let tx = x0; tx <= x1; tx++) {
+      if (!walkable(world, tx, ty)) return false;
+    }
+  }
+  return true;
+}
+
+export function trySlide(world: WorldMap, x: number, y: number, nx: number, ny: number): { x: number; y: number } {
+  if (canStand(world, nx, ny)) return { x: nx, y: ny };
+  if (canStand(world, nx, y)) return { x: nx, y };
+  if (canStand(world, x, ny)) return { x, y: ny };
+  return { x, y };
+}
+
 export function stepToward(world: WorldMap, x: number, y: number, tx: number, ty: number): { x: number; y: number } {
   return astarStep(world, x, y, tx, ty);
 }
 
 export function findNearestWalkable(world: WorldMap, x: number, y: number): { x: number; y: number } {
-  if (walkable(world, x, y)) return { x, y };
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  if (walkable(world, tx, ty)) return { x: tx, y: ty };
   for (let r = 1; r < 16; r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
-        if (walkable(world, x + dx, y + dy)) return { x: x + dx, y: y + dy };
+        if (walkable(world, tx + dx, ty + dy)) return { x: tx + dx, y: ty + dy };
       }
     }
   }
@@ -322,11 +370,16 @@ export function findNearestWalkable(world: WorldMap, x: number, y: number): { x:
 }
 
 export function resumeHeroSpot(world: WorldMap, x: number, y: number): { x: number; y: number } {
-  if (walkable(world, x, y)) return { x, y };
+  if (canStand(world, x, y)) return { x, y };
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  if (walkable(world, tx, ty) && canStand(world, tx, ty)) return { x: tx, y: ty };
   for (let r = 1; r < 48; r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
-        if (walkable(world, x + dx, y + dy)) return { x: x + dx, y: y + dy };
+        if (walkable(world, tx + dx, ty + dy) && canStand(world, tx + dx, ty + dy)) {
+          return { x: tx + dx, y: ty + dy };
+        }
       }
     }
   }
