@@ -19,5 +19,12 @@ for (const rarity of ["common", "rare", "epic", "legendary"]) {
 }
 const uniqueNames = catalog.weapons.filter((weapon) => weapon.unique);
 if (uniqueNames.length < 20) throw new Error("too few unique weapon names");
+const healKinds = new Set(catalog.items.filter((item) => item.healKind).map((item) => item.healKind));
+for (const kind of ["minor", "half", "full", "mending", "greater-mending"]) {
+  if (!healKinds.has(kind)) throw new Error(`missing heal potion kind ${kind}`);
+}
+if (catalog.items.some((item) => item.healKind && (!item.healShare || !item.healCap))) {
+  throw new Error("heal potion missing share or cap");
+}
 
 console.log(JSON.stringify({ ...counts, monsterLevels: monsterLevels.size, rarities: [...rarities], uniqueWeapons: uniqueNames.length }, null, 2));

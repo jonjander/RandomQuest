@@ -741,6 +741,10 @@ function potionColor(name: string): { liquid: string; glow: string } {
   if (lower.includes("strength")) return { liquid: "#b04a28", glow: "#e09060" };
   if (lower.includes("swift")) return { liquid: "#c4a030", glow: "#f0d878" };
   if (lower.includes("ward")) return { liquid: "#6a4aa0", glow: "#c0a0e0" };
+  if (lower.includes("greater mending")) return { liquid: "#b06a28", glow: "#e8b060" };
+  if (lower.includes("mending")) return { liquid: "#c48438", glow: "#f0c878" };
+  if (lower.includes("greater healing")) return { liquid: "#8a1830", glow: "#e05068" };
+  if (lower.includes("minor healing")) return { liquid: "#c45a68", glow: "#f0a0a8" };
   return { liquid: "#b03040", glow: "#e87880" };
 }
 

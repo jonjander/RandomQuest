@@ -15,6 +15,7 @@ import {
 } from "./quests";
 import { rngFrom } from "./rng";
 import { CLASS_SV, plainName } from "./names";
+import { applyHealPotion, healAnimLabel, healPotionHelps, healShareOf, isHealPotion } from "./potions";
 import { onwardHint, wildNpcAt, wildNpcByName, wildNpcs, regionNpc } from "./npcs";
 import { planHeroCourse, type HeroCourse } from "./path";
 import { nextRegion, regionAt, regionIndexAt } from "./regions";
@@ -1357,14 +1358,27 @@ function drinkIfNeeded(sim: Sim): void {
   const h = hero(sim);
   if (h.hp > h.maxHp * 0.55) return;
   const catalog = getCatalog();
-  const potion = h.inventory.find((slot) => catalog.itemById.get(slot.itemId)?.kind === "potion" && slot.qty > 0);
-  if (!potion) return;
-  potion.qty -= 1;
-  if (potion.qty <= 0) h.inventory = h.inventory.filter((slot) => slot.qty > 0);
-  h.hp = Math.min(h.maxHp, h.hp + 10 + h.level * 2);
+  const choices: Array<{ slot: Hero["inventory"][number]; item: ItemDef }> = [];
+  for (const slot of h.inventory) {
+    const item = catalog.itemById.get(slot.itemId);
+    if (!item || slot.qty <= 0 || !isHealPotion(item) || !healPotionHelps(h, item)) continue;
+    choices.push({ slot, item });
+  }
+  choices.sort((a, b) => healShareOf(b.item) - healShareOf(a.item) || (b.item.healCap ?? 1) - (a.item.healCap ?? 1) || a.item.id - b.item.id);
+  const chosen = choices[0];
+  if (!chosen) return;
+  chosen.slot.qty -= 1;
+  if (chosen.slot.qty <= 0) h.inventory = h.inventory.filter((slot) => slot.qty > 0);
+  const result = applyHealPotion(h, chosen.item);
   h.mp = Math.min(h.maxMp, h.mp + 6);
-  cue(sim, "heal", "Heal");
-  pushLog(sim, `${h.name} drinks a potion.`);
+  const label = healAnimLabel(chosen.item, result.capped);
+  cue(sim, "heal", label);
+  const potionName = plainName(chosen.item.name);
+  if (result.capped) {
+    pushLog(sim, `${h.name} drinks ${potionName} and heals to ${h.hp}/${h.maxHp}.`);
+  } else {
+    pushLog(sim, `${h.name} drinks ${potionName} and restores ${result.gained} life.`);
+  }
 }
 
 function mergeInventory(h: Hero): void {

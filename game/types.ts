@@ -40,6 +40,9 @@ export type ItemDef = {
   element?: string;
   rarity?: Rarity;
   unique?: boolean;
+  healKind?: string;
+  healShare?: number;
+  healCap?: number;
 };
 
 export type QuestKind = "kill" | "fetch";

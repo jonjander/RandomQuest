@@ -1,4 +1,5 @@
 import { rngFrom, pick, irange } from "./rng";
+import { HEAL_POTION_KINDS, potionSuffix } from "./potions";
 import type { BiomeId, ItemDef, ItemKind, MonsterDef, PoisonDef, SpellDef } from "./types";
 
 const WEAPON_PREFIX = ["Rusty", "Sharp", "Heavy", "Nimble", "Gilded", "Old", "Bloody", "Icy", "Glowing", "Blessed", "Cursed", "Plain", "Royal", "Wild", "Silent"];
@@ -80,7 +81,10 @@ function makeItems(kind: ItemKind, count: number, startId: number, seed: number)
     let name = "";
     if (kind === "weapon") name = nameFrom(rng, WEAPON_PREFIX, WEAPON_CORE, WEAPON_SUFFIX);
     else if (kind === "armor") name = nameFrom(rng, ARMOR_PREFIX, ARMOR_CORE, ARMOR_SUFFIX);
-    else if (kind === "potion") name = nameFrom(rng, POTION_PREFIX, POTION_CORE, POTION_SUFFIX);
+    else if (kind === "potion") {
+      const core = rng() < 0.55 ? "healing draught" : pick(rng, POTION_CORE.filter((entry) => entry !== "healing draught"));
+      name = `${pick(rng, POTION_PREFIX)} ${core} ${pick(rng, POTION_SUFFIX)}`;
+    }
     else if (kind === "poison") name = nameFrom(rng, POISON_PREFIX, POISON_CORE, POISON_SUFFIX);
     else if (kind === "scroll") name = nameFrom(rng, SCROLL_PREFIX, SCROLL_CORE, SCROLL_SUFFIX);
     else if (kind === "material") name = nameFrom(rng, MAT_PREFIX, MAT_CORE, MAT_SUFFIX);
@@ -105,6 +109,21 @@ function makeItems(kind: ItemKind, count: number, startId: number, seed: number)
     });
   }
   return out;
+}
+
+function dressHealingPotions(potions: ItemDef[]): void {
+  let healIndex = 0;
+  for (const item of potions) {
+    if (!item.name.toLowerCase().includes("healing draught")) continue;
+    const kind = HEAL_POTION_KINDS[healIndex % HEAL_POTION_KINDS.length]!;
+    healIndex += 1;
+    item.name = `${kind.name} ${potionSuffix(item.name)}`;
+    item.healKind = kind.id;
+    item.healShare = kind.share;
+    item.healCap = kind.cap;
+    item.power = Math.round(kind.share * 100);
+    item.value = item.value + kind.valueBonus;
+  }
 }
 
 function makeMonsters(count: number, seed: number): MonsterDef[] {
@@ -168,6 +187,7 @@ export function getCatalog(): Catalog {
   const weapons = makeItems("weapon", 1100, 1, CATALOG_SEED);
   const armor = makeItems("armor", 500, 2001, CATALOG_SEED);
   const potions = makeItems("potion", 450, 3001, CATALOG_SEED);
+  dressHealingPotions(potions);
   const poisonsItems = makeItems("poison", 250, 4001, CATALOG_SEED);
   const scrolls = makeItems("scroll", 400, 5001, CATALOG_SEED);
   const materials = makeItems("material", 900, 6001, CATALOG_SEED);

@@ -1,3 +1,4 @@
+import { healDetailLines, healShortStat, isHealPotion } from "./potions";
 import type { AttributeId, ClassId, ItemDef, RaceId, Rarity } from "./types";
 
 export const RARITY_SV: Record<Rarity, string> = {
@@ -75,7 +76,7 @@ export function itemPrimaryStat(item: ItemDef): { label: string; value: number }
   if (item.kind === "armor") return { label: "Armor", value: item.power };
   if (item.kind === "potion") {
     const lower = item.name.toLowerCase();
-    if (lower.includes("healing")) return { label: "Healing", value: item.power };
+    if (isHealPotion(item)) return { label: "Heal", value: Math.round((item.healShare ?? 0) * 100) };
     if (lower.includes("mana")) return { label: "Mana", value: item.power };
     if (lower.includes("antidote")) return { label: "Cure", value: item.power };
     if (lower.includes("strength")) return { label: "Strength", value: item.power };
@@ -86,6 +87,7 @@ export function itemPrimaryStat(item: ItemDef): { label: string; value: number }
 }
 
 export function itemShortStat(item: ItemDef): string {
+  if (isHealPotion(item)) return healShortStat(item);
   const stat = itemPrimaryStat(item);
   return `${stat.label} ${stat.value}`;
 }
@@ -94,7 +96,7 @@ export function itemStatLines(item: ItemDef): string[] {
   const lines = [
     `${KIND_SV[item.kind] ?? item.kind}`,
     itemClassLabel(item),
-    itemShortStat(item),
+    ...(isHealPotion(item) ? healDetailLines(item) : [itemShortStat(item)]),
     `Level ${item.level}`,
     `Value ${item.value} gold`,
   ];

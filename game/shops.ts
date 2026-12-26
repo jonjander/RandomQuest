@@ -1,4 +1,5 @@
 import { getCatalog } from "./catalog";
+import { HEAL_POTION_KINDS, isHealPotion } from "./potions";
 import { questItemIds } from "./quests";
 import { rngFrom } from "./rng";
 import type { Hero, ItemDef, SaveBlob, ShopKind } from "./types";
@@ -61,6 +62,17 @@ export function shopStock(kind: ShopKind, hero: Hero, seed: number, visit: numbe
     picked.push(upgrade);
     used.add(upgrade.id);
   }
+  if (kind === "baker" || kind === "druid") {
+    const heals = source.filter((item) => isHealPotion(item));
+    for (const healKind of HEAL_POTION_KINDS) {
+      if (picked.length >= 5) break;
+      const options = heals.filter((item) => item.healKind === healKind.id && !used.has(item.id));
+      if (options.length === 0) continue;
+      const item = options[Math.floor(rng() * options.length)]!;
+      used.add(item.id);
+      picked.push(item);
+    }
+  }
   let guard = 0;
   while (picked.length < 5 && guard < 80 && source.length > 0) {
     guard += 1;
@@ -76,7 +88,7 @@ export function keptPotionCount(hero: Hero): number {
   const catalog = getCatalog();
   return hero.inventory.reduce((sum, slot) => {
     const item = catalog.itemById.get(slot.itemId);
-    return item?.kind === "potion" ? sum + slot.qty : sum;
+    return isHealPotion(item) ? sum + slot.qty : sum;
   }, 0);
 }
 
@@ -91,10 +103,14 @@ export function sellableSlots(save: SaveBlob, keepPotions = 3): Array<{ itemId: 
     if (!item || slot.qty <= 0) continue;
     if (slot.itemId === hero.weaponId || slot.itemId === hero.armorId) continue;
     if (quests.has(slot.itemId)) continue;
-    if (item.kind === "potion") {
+    if (isHealPotion(item)) {
       const keep = Math.min(slot.qty, Math.max(0, keepPotions - potionsKept));
       potionsKept += keep;
       if (slot.qty > keep) out.push({ itemId: slot.itemId, qty: slot.qty - keep, value: item.value });
+      continue;
+    }
+    if (item.kind === "potion") {
+      out.push({ itemId: slot.itemId, qty: slot.qty, value: item.value });
       continue;
     }
     out.push({ itemId: slot.itemId, qty: slot.qty, value: item.value });
@@ -127,7 +143,9 @@ export function wantedItem(kind: ShopKind, hero: Hero, stock: ItemDef[], save?: 
   }
   if (kind === "baker" || kind === "druid") {
     if (keptPotionCount(hero) >= 3) return null;
-    return stock.filter((item) => item.kind === "potion").sort((a, b) => shopPrice(a) - shopPrice(b) || a.value - b.value)[0] ?? null;
+    return stock.filter((item) => isHealPotion(item)).sort((a, b) => shopPrice(a) - shopPrice(b) || a.value - b.value)[0]
+      ?? stock.filter((item) => item.kind === "potion").sort((a, b) => shopPrice(a) - shopPrice(b) || a.value - b.value)[0]
+      ?? null;
   }
   if (kind === "mage") {
     const hasScroll = hero.inventory.some((slot) => catalog.itemById.get(slot.itemId)?.kind === "scroll");
