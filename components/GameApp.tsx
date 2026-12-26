@@ -88,7 +88,7 @@ function GoldIcon({
     const canvas = ref.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
-    drawItemIcon(ctx, "gold", 0);
+    drawItemIcon(ctx, "gold", 0, undefined, "Gold");
   }, []);
   return (
     <button
@@ -134,7 +134,7 @@ function ItemIcon({
       drawEmptySlot(ctx);
       return;
     }
-    drawItemIcon(ctx, item.kind, item.id, item.rarity);
+    drawItemIcon(ctx, item.kind, item.id, item.rarity, item.name, item.element);
   }, [item]);
   const rarity = item ? itemClass(item) : undefined;
   return (
@@ -182,7 +182,7 @@ function ShopWare({
     const canvas = ref.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx || !item) return;
-    drawItemIcon(ctx, item.kind, item.id, item.rarity);
+    drawItemIcon(ctx, item.kind, item.id, item.rarity, item.name, item.element);
   }, [item]);
   if (!item) return null;
   return (
