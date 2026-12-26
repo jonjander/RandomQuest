@@ -19,6 +19,7 @@ import {
 } from "./world";
 import type { FxKind, Sim } from "./sim";
 import { paintItemArt } from "./itemArt";
+import { mobBarLift, paintMob } from "./mobArt";
 
 const BIOME_MINI: Record<string, string> = {
   village: "#c4a46a",
@@ -1038,51 +1039,16 @@ function drawVillageMark(ctx: CanvasRenderingContext2D, sx: number, sy: number, 
   rect(ctx, sx + 6, sy + 4, 4, 6, "#8a3028");
 }
 
-function drawMonster(ctx: CanvasRenderingContext2D, x: number, y: number, elite: boolean, magic: boolean, name: string): void {
-  rect(ctx, x + 1, y + 2, 15, 14, "rgba(18, 12, 8, 0.55)");
-  rect(ctx, x + 2, y + 13, 12, 3, "rgba(16,12,8,0.28)");
-  const label = name.toLowerCase();
-  if (magic || label.includes("spirit") || label.includes("wraith")) {
-    rect(ctx, x + 5, y + 1, 7, 6, "#6a58a0");
-    rect(ctx, x + 4, y + 6, 9, 8, "#3a3058");
-    px(ctx, x + 6, y + 3, "#f0e2b0");
-    px(ctx, x + 9, y + 3, "#f0e2b0");
-    px(ctx, x + 7, y + 5, "#c8b0e8");
-    rect(ctx, x + 3, y + 8, 2, 5, "#2a2440");
-    rect(ctx, x + 12, y + 8, 2, 5, "#2a2440");
-    return;
-  }
-  if (label.includes("slime")) {
-    rect(ctx, x + 3, y + 7, 11, 7, "#3f9a58");
-    rect(ctx, x + 4, y + 5, 9, 4, "#62c478");
-    px(ctx, x + 6, y + 8, "#f4e6b8");
-    px(ctx, x + 10, y + 8, "#f4e6b8");
-    px(ctx, x + 7, y + 6, "#d8f0c8");
-    return;
-  }
-  if (label.includes("spider")) {
-    rect(ctx, x + 5, y + 6, 7, 6, "#3a3028");
-    px(ctx, x + 7, y + 8, "#f0e2b0");
-    px(ctx, x + 10, y + 8, "#f0e2b0");
-    rect(ctx, x + 1, y + 7, 4, 1, "#2a2218");
-    rect(ctx, x + 12, y + 7, 4, 1, "#2a2218");
-    rect(ctx, x + 2, y + 10, 3, 1, "#2a2218");
-    rect(ctx, x + 12, y + 10, 3, 1, "#2a2218");
-    return;
-  }
-  const body = elite ? "#8a4034" : label.includes("wolf") || label.includes("bear") ? "#6a5340" : "#3f6a38";
-  const head = elite ? "#a85848" : "#527848";
-  rect(ctx, x + 2, y + 7, 10, 6, body);
-  rect(ctx, x + 9, y + 3, 6, 5, head);
-  px(ctx, x + 12, y + 5, "#f4e6b8");
-  px(ctx, x + 13, y + 4, "#1a120c");
-  rect(ctx, x + 3, y + 12, 2, 3, "#1a120c");
-  rect(ctx, x + 8, y + 12, 2, 3, "#1a120c");
-  if (label.includes("wolf")) {
-    px(ctx, x + 10, y + 2, head);
-    px(ctx, x + 14, y + 3, head);
-  }
-  if (elite) rect(ctx, x + 1, y + 6, 3, 4, "#c4a060");
+function drawMonster(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  elite: boolean,
+  magic: boolean,
+  name: string,
+  poison = false,
+): void {
+  paintMob(ctx, x, y, { name, elite, magic, poison });
 }
 
 function groundTone(tile: number): string {
@@ -1330,8 +1296,8 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
       depth: drawn.y + 0.3,
       draw: () => {
         const ox = foeFlash ? 2 : 0;
-        drawMonster(ctx, sx + ox, sy, Boolean(def?.elite), Boolean(def?.magic), def?.name ?? "");
-        if (foeFlash) rect(ctx, sx + ox + 1, sy + 1, 15, 14, "rgba(240, 216, 120, 0.38)");
+        drawMonster(ctx, sx + ox, sy, Boolean(def?.elite), Boolean(def?.magic), def?.name ?? "", Boolean(def?.poison));
+        if (foeFlash) rect(ctx, sx + ox - 4, sy - 8, 24, 24, "rgba(240, 216, 120, 0.32)");
       },
     });
   }
@@ -1467,7 +1433,8 @@ function drawCombatLifeBars(
   const drawnFoe = monsterDrawPos(sim, actor);
   const fx = drawnFoe.x * TILE - camX + (foeFlash ? 2 : 0);
   const fy = drawnFoe.y * TILE - camY;
-  drawLifeBar(ctx, fx + 8, fy - 6, actor.hp, Math.max(1, def?.hp ?? actor.hp), "foe");
+  const lift = mobBarLift({ name: def?.name ?? "", elite: def?.elite, magic: def?.magic, poison: def?.poison });
+  drawLifeBar(ctx, fx + 8, fy - lift, actor.hp, Math.max(1, def?.hp ?? actor.hp), "foe");
 }
 
 function combatFlash(sim: Sim, who: "hero" | "foe", key?: string): boolean {
