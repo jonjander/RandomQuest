@@ -7,12 +7,16 @@ function encode(save: SaveBlob): string {
   return btoa(unescape(encodeURIComponent(JSON.stringify(save))));
 }
 
+export function isSaveBlob(value: unknown): value is SaveBlob {
+  const parsed = value as SaveBlob;
+  return Boolean(parsed && parsed.version === 1 && parsed.hero && typeof parsed.hero.x === "number" && typeof parsed.worldSeed === "number");
+}
+
 function decode(raw: string): SaveBlob | null {
   try {
     const json = decodeURIComponent(escape(atob(raw)));
     const parsed = JSON.parse(json) as SaveBlob;
-    if (parsed?.version !== 1 || !parsed.hero || typeof parsed.hero.x !== "number" || typeof parsed.worldSeed !== "number") return null;
-    return parsed;
+    return isSaveBlob(parsed) ? parsed : null;
   } catch {
     return null;
   }

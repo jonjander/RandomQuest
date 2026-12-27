@@ -12,6 +12,7 @@ import { shopPrice } from "@/game/shops";
 import { isInsideHouse } from "@/game/world";
 import { ATTRIBUTE_IDS, type Attributes, type ClassId, type ItemDef, type RaceId, type SaveBlob, type ShopKind } from "@/game/types";
 import { formatXp, levelFromXp } from "@/game/xp";
+import { ProgressPanel } from "@/components/ProgressPanel";
 
 const RACES = Object.keys(RACE_SV) as RaceId[];
 const CLASSES = Object.keys(CLASS_SV) as ClassId[];
@@ -308,13 +309,20 @@ export function GameApp() {
     return <Creation onStart={(next) => {
       writeLocalSave(next);
       setSave(next);
+    }} onRestore={(next) => {
+      writeLocalSave(next);
+      setSave(next);
     }} />;
   }
 
-  return <Watch save={save} />;
+  return <Watch key={`${save.createdAt}-${save.savedAt ?? 0}-${save.hero.name}-${save.hero.xp}`} save={save} onRestore={(next) => {
+    writeLocalSave(next);
+    setSave(next);
+  }} />;
 }
 
-function Creation({ onStart }: { onStart: (save: SaveBlob) => void }) {
+function Creation({ onStart, onRestore }: { onStart: (save: SaveBlob) => void; onRestore: (save: SaveBlob) => void }) {
+  const [loadOpen, setLoadOpen] = useState(false);
   const [race, setRace] = useState<RaceId>("human");
   const [classId, setClassId] = useState<ClassId>("warrior");
   const [age, setAge] = useState(22);
@@ -392,7 +400,7 @@ function Creation({ onStart }: { onStart: (save: SaveBlob) => void }) {
             <span>{debuff.name} (+{debuff.points})</span>
           </label>
         ))}
-        <p>
+        <p className="creation-actions">
           <button
             type="button"
             className="start-btn"
@@ -404,13 +412,27 @@ function Creation({ onStart }: { onStart: (save: SaveBlob) => void }) {
           >
             Begin the adventure
           </button>
+          <button type="button" className="load-btn" data-progress-toggle="load" onClick={() => setLoadOpen(true)}>
+            Load progress
+          </button>
         </p>
       </section>
+      {loadOpen ? (
+        <ProgressPanel
+          save={null}
+          allowExport={false}
+          onClose={() => setLoadOpen(false)}
+          onRestore={(next) => {
+            setLoadOpen(false);
+            onRestore(next);
+          }}
+        />
+      ) : null}
     </main>
   );
 }
 
-function Watch({ save }: { save: SaveBlob }) {
+function Watch({ save, onRestore }: { save: SaveBlob; onRestore: (save: SaveBlob) => void }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
@@ -442,6 +464,9 @@ function Watch({ save }: { save: SaveBlob }) {
   const [itemOpen, setItemOpen] = useState(false);
   const [lowPower, setLowPower] = useState(false);
   const lowPowerRef = useRef(false);
+  const [progressOpen, setProgressOpen] = useState(false);
+  const [progressSave, setProgressSave] = useState<SaveBlob | null>(null);
+  const skipPersistRef = useRef(false);
   const counts = useMemo(() => catalogCounts(), []);
   const itemNames = useMemo(() => catalogItemNames(getCatalog().items), []);
 
@@ -469,8 +494,18 @@ function Watch({ save }: { save: SaveBlob }) {
     setPanel(null);
     setMapOpen(false);
     setItemOpen(false);
+    setProgressOpen(false);
     lowPowerRef.current = true;
     setLowPower(true);
+  }
+
+  function openProgress() {
+    const current = simRef.current?.save ?? save;
+    setProgressSave(structuredClone(current));
+    setPanel(null);
+    setMapOpen(false);
+    setItemOpen(false);
+    setProgressOpen(true);
   }
 
   function leaveLowPower() {
@@ -486,6 +521,7 @@ function Watch({ save }: { save: SaveBlob }) {
     writeLocalSave(sim.save);
     let frames = 0;
     const persist = () => {
+      if (skipPersistRef.current) return;
       const current = simRef.current;
       if (current) writeLocalSave(current.save);
     };
@@ -647,6 +683,12 @@ function Watch({ save }: { save: SaveBlob }) {
 
       {!lowPower && shopVisit && shopVisit.phase !== "walk" && shopVisit.phase !== "leave" ? (
         <ShopScreen visit={shopVisit} gold={hud.gold} />
+      ) : null}
+
+      {!lowPower ? (
+      <button type="button" className="progress-btn" data-progress-toggle="open" onClick={openProgress}>
+        Progress
+      </button>
       ) : null}
 
       {!lowPower ? (
@@ -916,6 +958,19 @@ function Watch({ save }: { save: SaveBlob }) {
           />
         </div>
       )}
+
+      {!lowPower && progressOpen ? (
+        <ProgressPanel
+          save={progressSave}
+          allowExport
+          onClose={() => setProgressOpen(false)}
+          onRestore={(next) => {
+            skipPersistRef.current = true;
+            setProgressOpen(false);
+            onRestore(next);
+          }}
+        />
+      ) : null}
 
       {lowPower ? (
         <section className="low-power-screen" data-low-power-screen="on" aria-live="polite">
