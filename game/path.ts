@@ -1,5 +1,5 @@
 import { isExplored, type FogMap } from "./fog";
-import { canStand, findNearestWalkable, inBounds, tileIndex, walkable, type WorldMap } from "./world";
+import { canStand, findNearestWalkable, inBounds, pathTile, tileIndex, walkable, type WorldMap } from "./world";
 
 const DIRS = [
   [1, 0],
@@ -96,8 +96,9 @@ export function astarPath(
     limit?: number;
   },
 ): Point[] | null {
-  const sx = tileIndex(x);
-  const sy = tileIndex(y);
+  const start = pathTile(world, x, y);
+  const sx = start.x;
+  const sy = start.y;
   const gx = tileIndex(tx);
   const gy = tileIndex(ty);
   const goal = walkable(world, gx, gy) ? { x: gx, y: gy } : findNearestWalkable(world, gx, gy);
@@ -226,8 +227,9 @@ export function planHeroPath(
   tx: number,
   ty: number,
 ): Point[] {
-  const sx = tileIndex(x);
-  const sy = tileIndex(y);
+  const start = pathTile(world, x, y);
+  const sx = start.x;
+  const sy = start.y;
   const gx = tileIndex(tx);
   const gy = tileIndex(ty);
   const goalKnown = isExplored(explored, gx, gy);
@@ -265,7 +267,8 @@ export function planHeroStep(
   ty: number,
 ): Point {
   const path = planHeroPath(world, explored, x, y, tx, ty);
-  return path[0] ?? { x: tileIndex(x), y: tileIndex(y) };
+  const start = pathTile(world, x, y);
+  return path[0] ?? { x: start.x, y: start.y };
 }
 
 export type HeroCourse = {

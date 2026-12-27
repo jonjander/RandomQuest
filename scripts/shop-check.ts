@@ -1,6 +1,6 @@
 import { getCatalog } from "../game/catalog";
 import { createSave, emptyAttributes } from "../game/hero";
-import { shopPrice } from "../game/shops";
+import { canCarryItem, shopPrice } from "../game/shops";
 import { createSim, stepSim } from "../game/sim";
 import { housesOf, pathVillages, villageAt } from "../game/world";
 
@@ -44,7 +44,7 @@ function watchShop(target: typeof sim, ticks: number): void {
       sawSell = true;
       if (visit.neededSell && visit.selectedId) {
         const chosen = getCatalog().itemById.get(visit.selectedId);
-        if (chosen && target.save.hero.gold >= shopPrice(chosen)) {
+        if (chosen && target.save.hero.gold >= shopPrice(chosen) && canCarryItem(target.save.hero, chosen.id)) {
           throw new Error(`sold to raise gold with ${target.save.hero.gold} gold for a ${shopPrice(chosen)} gold item`);
         }
       }

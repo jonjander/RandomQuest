@@ -39,8 +39,10 @@ import {
   VILLAGE_Y,
   biomeAt,
   canStand,
+  canStepAway,
   findNearestWalkable,
   generateWorld,
+  occupyTile,
   resumeHeroSpot,
   hasTree,
   houseAt,
@@ -163,6 +165,11 @@ export type Sim = {
   shopBuys: number;
   shopSellBuys: number;
   lastShopTick: number;
+  stillTicks: number;
+  paceTicks: number;
+  recoveries: number;
+  lastRecoverTick: number;
+  holdGoalUntil: number;
 };
 
 export const BAG_CAPACITY = 12;
@@ -194,7 +201,7 @@ function arrivedAt(x: number, y: number, tx: number, ty: number, radius = ARRIVE
 
 function heroTile(sim: Sim): { x: number; y: number } {
   const h = hero(sim);
-  return { x: tileIndex(h.x), y: tileIndex(h.y) };
+  return occupyTile(h.x, h.y);
 }
 
 function pushLog(sim: Sim, line: string): void {
@@ -621,6 +628,11 @@ export function createSim(save: SaveBlob): Sim {
     shopBuys: 0,
     shopSellBuys: 0,
     lastShopTick: -1000,
+    stillTicks: 0,
+    paceTicks: 0,
+    recoveries: 0,
+    lastRecoverTick: -1000,
+    holdGoalUntil: 0,
   };
 }
 
@@ -841,6 +853,128 @@ function pickWanderGoal(sim: Sim): { x: number; y: number } {
   return { x: tile.x, y: tile.y };
 }
 
+function cacheIsOnward(sim: Sim, cache: { x: number; y: number }): boolean {
+  if (sim.tick < sim.holdGoalUntil) return false;
+  const h = hero(sim);
+  const heroHome = Math.hypot(h.x - VILLAGE_X, h.y - VILLAGE_Y);
+  const cacheHome = Math.hypot(cache.x - VILLAGE_X, cache.y - VILLAGE_Y);
+  return cacheHome + 6 >= heroHome;
+}
+
+function lineOpen(world: Sim["world"], x0: number, y0: number, x1: number, y1: number): boolean {
+  const span = dist(x0, y0, x1, y1);
+  const steps = Math.max(1, Math.ceil(span / 0.16));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    if (!canStand(world, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)) return false;
+  }
+  return true;
+}
+
+function unstickToward(sim: Sim, tx: number, ty: number): boolean {
+  const h = hero(sim);
+  const steps = [0.28, 0.46, 0.72];
+  let best: { x: number; y: number; score: number } | null = null;
+  for (const step of steps) {
+    for (let i = 0; i < 16; i++) {
+      const heading = (Math.PI * 2 * i) / 16;
+      const nx = h.x + Math.cos(heading) * step;
+      const ny = h.y + Math.sin(heading) * step;
+      if (!canStand(sim.world, nx, ny) || !lineOpen(sim.world, h.x, h.y, nx, ny)) continue;
+      const closer = dist(h.x, h.y, tx, ty) - dist(nx, ny, tx, ty);
+      const score = closer * 4 + (canStepAway(sim.world, nx, ny) ? 0.4 : 0);
+      if (!best || score > best.score) best = { x: nx, y: ny, score };
+    }
+    if (best && best.score > 0) break;
+  }
+  if (!best) return false;
+  sim.lastDx = best.x - h.x;
+  sim.lastDy = best.y - h.y;
+  h.x = best.x;
+  h.y = best.y;
+  sim.course = null;
+  return true;
+}
+
+function expectedPause(sim: Sim): boolean {
+  if (sim.mode === "village") return true;
+  if (sim.mode === "shop" && sim.shopVisit && sim.shopVisit.phase !== "walk" && sim.shopVisit.phase !== "leave") return true;
+  if (sim.houseTarget && sim.enteredHouse) return true;
+  if ((sim.mode === "direct" || sim.mode === "turns") && sim.targetKey) {
+    const foe = sim.monsters.find((actor) => actor.key === sim.targetKey);
+    if (foe && adjacent(hero(sim), foe)) return true;
+  }
+  return false;
+}
+
+function trailSpan(sim: Sim, window: number): number {
+  const start = Math.max(0, sim.trail.length - window);
+  if (sim.trail.length - start < 6) return Infinity;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = start; i < sim.trail.length; i++) {
+    const step = sim.trail[i]!;
+    minX = Math.min(minX, step.x);
+    maxX = Math.max(maxX, step.x);
+    minY = Math.min(minY, step.y);
+    maxY = Math.max(maxY, step.y);
+  }
+  return maxX - minX + maxY - minY;
+}
+
+function recoverIfStuck(sim: Sim, fromX: number, fromY: number): void {
+  const h = hero(sim);
+  const moved = dist(h.x, h.y, fromX, fromY);
+  if (expectedPause(sim)) {
+    sim.stillTicks = 0;
+    sim.paceTicks = 0;
+    return;
+  }
+  if (moved < 0.04) sim.stillTicks += 1;
+  else sim.stillTicks = 0;
+  if (moved >= 0.04 && trailSpan(sim, 14) < 1.6) sim.paceTicks += 1;
+  else if (moved >= 0.04) sim.paceTicks = 0;
+  const stalled = sim.stillTicks >= 10 || sim.paceTicks >= 18;
+  if (!stalled) return;
+  if (sim.tick - sim.lastRecoverTick < 8) return;
+  const goal = sim.mode === "returning"
+    ? sim.returnVillage
+    : sim.wanderGoal ?? sim.returnVillage;
+  sim.course = null;
+  sim.wanderGoal = null;
+  sim.holdGoalUntil = sim.tick + 24;
+  const recovered = unstickToward(sim, goal.x, goal.y);
+  if (!recovered && !canStepAway(sim.world, h.x, h.y)) {
+    const open = resumeHeroSpot(sim.world, h.x, h.y);
+    if ((open.x !== h.x || open.y !== h.y) && canStand(sim.world, open.x, open.y) && lineOpen(sim.world, h.x, h.y, open.x, open.y) && dist(h.x, h.y, open.x, open.y) <= 2.4) {
+      h.x = open.x;
+      h.y = open.y;
+    }
+  }
+  if (sim.mode === "explore") {
+    sim.wanderGoal = pickWanderGoal(sim);
+    sim.wanderAge = 0;
+    walkTo(sim, sim.wanderGoal.x, sim.wanderGoal.y);
+  } else if (sim.mode === "returning") {
+    walkTo(sim, sim.returnVillage.x, sim.returnVillage.y);
+  } else if (sim.mode === "direct" || sim.mode === "turns") {
+    const foe = sim.monsters.find((actor) => actor.key === sim.targetKey && actor.alive);
+    if (foe) walkTo(sim, foe.x, foe.y);
+  } else if (sim.mode === "shop" && sim.shopVisit) {
+    const tx = sim.shopVisit.phase === "leave" ? sim.shopVisit.exitX : sim.shopVisit.standX;
+    const ty = sim.shopVisit.phase === "leave" ? sim.shopVisit.exitY : sim.shopVisit.standY;
+    walkTo(sim, tx, ty);
+  }
+  sim.stillTicks = 0;
+  sim.paceTicks = 0;
+  sim.lastRecoverTick = sim.tick;
+  sim.recoveries += 1;
+  const line = `${h.name} finds another way after the path stalls.`;
+  if (sim.save.log[0] !== line) pushLog(sim, line);
+}
+
 function courseStillGood(sim: Sim, tx: number, ty: number): boolean {
   const course = sim.course;
   const h = hero(sim);
@@ -875,7 +1009,7 @@ function walkTo(sim: Sim, tx: number, ty: number): boolean {
     const rx = h.x + Math.cos(retry.heading) * retryStep;
     const ry = h.y + Math.sin(retry.heading) * retryStep;
     const again = trySlide(sim.world, h.x, h.y, rx, ry);
-    if (again.x === h.x && again.y === h.y) return false;
+    if (again.x === h.x && again.y === h.y) return unstickToward(sim, tx, ty);
     sim.lastDx = again.x - h.x;
     sim.lastDy = again.y - h.y;
     h.x = again.x;
@@ -1797,7 +1931,7 @@ function explore(sim: Sim): void {
   }
   const wildGoal = currentWildGoal(sim);
   if (wildGoal && walkTo(sim, wildGoal.x, wildGoal.y)) return;
-  if (onwardFirst && cache && villageDistance(sim.world, cache.x, cache.y) >= villageDistance(sim.world, h.x, h.y) && stepQuest(sim, cache.x, cache.y)) return;
+  if (onwardFirst && cache && cacheIsOnward(sim, cache) && stepQuest(sim, cache.x, cache.y)) return;
   if (onwardFirst && killTarget !== null) {
     const foe = pickHuntTarget(sim);
     if (foe) {
@@ -1833,7 +1967,7 @@ function returning(sim: Sim): void {
     }
     if (!walkTo(sim, target.x, target.y)) {
       const alt = findNearestWalkable(sim.world, target.x, target.y);
-      walkTo(sim, alt.x, alt.y);
+      if (!walkTo(sim, alt.x, alt.y)) unstickToward(sim, target.x, target.y);
     }
     return;
   }
@@ -1843,7 +1977,7 @@ function returning(sim: Sim): void {
   }
   if (!walkTo(sim, target.x, target.y)) {
     const alt = findNearestWalkable(sim.world, target.x, target.y);
-    walkTo(sim, alt.x, alt.y);
+    if (!walkTo(sim, alt.x, alt.y)) unstickToward(sim, target.x, target.y);
   }
 }
 
@@ -1896,6 +2030,7 @@ export function stepSim(sim: Sim): void {
   chaseSeenHero(sim);
   engageAdjacent(sim);
   rememberTrail(sim);
+  recoverIfStuck(sim, fromX, fromY);
   rememberExplored(sim);
   sim.fx = sim.fx.filter((entry) => {
     const age = Date.now() - entry.at;

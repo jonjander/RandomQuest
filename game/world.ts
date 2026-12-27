@@ -58,6 +58,18 @@ export function tileIndex(value: number): number {
   return Math.floor(value);
 }
 
+export function occupyTile(x: number, y: number): { x: number; y: number } {
+  return { x: Math.floor(x + 0.5), y: Math.floor(y + 0.5) };
+}
+
+export function pathTile(world: WorldMap, x: number, y: number): { x: number; y: number } {
+  const occupied = occupyTile(x, y);
+  if (walkable(world, occupied.x, occupied.y)) return occupied;
+  const floored = { x: tileIndex(x), y: tileIndex(y) };
+  if (walkable(world, floored.x, floored.y)) return floored;
+  return findNearestWalkable(world, occupied.x, occupied.y);
+}
+
 export function inBounds(x: number, y: number): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
   const tx = tileIndex(x);
@@ -369,20 +381,39 @@ export function findNearestWalkable(world: WorldMap, x: number, y: number): { x:
   return { x: VILLAGE_X, y: VILLAGE_Y };
 }
 
-export function resumeHeroSpot(world: WorldMap, x: number, y: number): { x: number; y: number } {
-  if (canStand(world, x, y)) return { x, y };
-  const tx = tileIndex(x);
-  const ty = tileIndex(y);
-  if (walkable(world, tx, ty) && canStand(world, tx, ty)) return { x: tx, y: ty };
+export function canStepAway(world: WorldMap, x: number, y: number): boolean {
+  const step = 0.28;
+  for (const [dx, dy] of [[step, 0], [-step, 0], [0, step], [0, -step], [step, step], [step, -step], [-step, step], [-step, -step]] as const) {
+    if (canStand(world, x + dx, y + dy) || canStand(world, x + dx, y) || canStand(world, x, y + dy)) return true;
+  }
+  return false;
+}
+
+function nearestOpenStand(world: WorldMap, x: number, y: number): { x: number; y: number } | null {
+  const origin = occupyTile(x, y);
   for (let r = 1; r < 48; r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
-        if (walkable(world, tx + dx, ty + dy) && canStand(world, tx + dx, ty + dy)) {
-          return { x: tx + dx, y: ty + dy };
+        const tx = origin.x + dx;
+        const ty = origin.y + dy;
+        if (walkable(world, tx, ty) && canStand(world, tx, ty) && canStepAway(world, tx, ty)) {
+          return { x: tx, y: ty };
         }
       }
     }
   }
-  return { x, y };
+  return null;
+}
+
+export function resumeHeroSpot(world: WorldMap, x: number, y: number): { x: number; y: number } {
+  if (canStand(world, x, y) && canStepAway(world, x, y)) return { x, y };
+  const occupied = occupyTile(x, y);
+  if (walkable(world, occupied.x, occupied.y) && canStand(world, occupied.x, occupied.y) && canStepAway(world, occupied.x, occupied.y)) {
+    return { x: occupied.x, y: occupied.y };
+  }
+  const tx = tileIndex(x);
+  const ty = tileIndex(y);
+  if (walkable(world, tx, ty) && canStand(world, tx, ty) && canStepAway(world, tx, ty)) return { x: tx, y: ty };
+  return nearestOpenStand(world, x, y) ?? { x, y };
 }
 
