@@ -440,8 +440,44 @@ function Watch({ save }: { save: SaveBlob }) {
   const [board, setBoard] = useState<LeaderRow[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [itemOpen, setItemOpen] = useState(false);
+  const [lowPower, setLowPower] = useState(false);
+  const lowPowerRef = useRef(false);
   const counts = useMemo(() => catalogCounts(), []);
   const itemNames = useMemo(() => catalogItemNames(getCatalog().items), []);
+
+  function syncHudFromSim() {
+    const current = simRef.current;
+    if (!current) return;
+    setHud({ ...current.save.hero, inventory: [...current.save.hero.inventory], attributes: { ...current.save.hero.attributes } });
+    setMode(modeLabel(current.mode));
+    setEngaged(current.engagedKeys.filter((key) => current.monsters.some((actor) => actor.key === key && actor.alive)).length);
+    setPlace(placeLabel(current));
+    setInside(isInsideHouse(current.world, current.save.hero.x, current.save.hero.y));
+    setShop(current.shopVisit?.shop ?? "");
+    setShopPhase(current.shopVisit?.phase ?? "");
+    setShopTrade(current.shopVisit?.trade ?? "");
+    setShopCaption(current.shopVisit?.caption ?? "");
+    setShopVisit(current.shopVisit ? { ...current.shopVisit, stock: [...current.shopVisit.stock], sellQueue: [...current.shopVisit.sellQueue] } : null);
+    setLog([...current.save.log]);
+    setBattle(current.battle ? { title: current.battle.title, lines: [...current.battle.lines] } : null);
+    setExploredCount(countExplored(current.explored));
+    setQuests([...(current.save.quests ?? [])]);
+    setQuestsDone(current.save.questsDone ?? 0);
+  }
+
+  function enterLowPower() {
+    setPanel(null);
+    setMapOpen(false);
+    setItemOpen(false);
+    lowPowerRef.current = true;
+    setLowPower(true);
+  }
+
+  function leaveLowPower() {
+    syncHudFromSim();
+    lowPowerRef.current = false;
+    setLowPower(false);
+  }
 
   useEffect(() => {
     const latest = loadLocalSave() ?? save;
@@ -463,6 +499,14 @@ function Watch({ save }: { save: SaveBlob }) {
       stepSim(current);
       lastStepRef.current = performance.now();
       frames += 1;
+      persist();
+      if (lowPowerRef.current) {
+        setHud({ ...current.save.hero, inventory: [...current.save.hero.inventory], attributes: { ...current.save.hero.attributes } });
+        setMode(modeLabel(current.mode));
+        setPlace(placeLabel(current));
+        setLog([...current.save.log]);
+        return;
+      }
       setHud({ ...current.save.hero, inventory: [...current.save.hero.inventory], attributes: { ...current.save.hero.attributes } });
       setMode(modeLabel(current.mode));
       setEngaged(current.engagedKeys.filter((key) => current.monsters.some((actor) => actor.key === key && actor.alive)).length);
@@ -478,7 +522,6 @@ function Watch({ save }: { save: SaveBlob }) {
       setExploredCount(countExplored(current.explored));
       setQuests([...(current.save.quests ?? [])]);
       setQuestsDone(current.save.questsDone ?? 0);
-      persist();
       if (frames % 8 === 0) {
         setBoard(localLeaderboard());
       }
@@ -511,7 +554,7 @@ function Watch({ save }: { save: SaveBlob }) {
     resize();
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
-  }, []);
+  }, [lowPower]);
 
   useEffect(() => {
     if (!mapOpen) return;
@@ -526,7 +569,27 @@ function Watch({ save }: { save: SaveBlob }) {
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [mapOpen]);
 
+  useLayoutEffect(() => {
+    if (lowPower) return;
+    const canvas = canvasRef.current;
+    const stage = stageRef.current;
+    const sim = simRef.current;
+    if (!canvas || !stage) return;
+    const width = Math.max(1, Math.floor(stage.clientWidth));
+    const height = Math.max(1, Math.floor(stage.clientHeight));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    if (!sim) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    sim.drawBlend = 1;
+    drawWorld(ctx, sim, canvas.width, canvas.height);
+  }, [lowPower]);
+
   useEffect(() => {
+    if (lowPower) return;
     let raf = 0;
     const draw = () => {
       const sim = simRef.current;
@@ -563,7 +626,7 @@ function Watch({ save }: { save: SaveBlob }) {
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [lowPower]);
 
   const catalog = getCatalog();
   const weapon = catalog.itemById.get(hud.weaponId);
@@ -577,15 +640,22 @@ function Watch({ save }: { save: SaveBlob }) {
   const panelLabel = PANELS.find((entry) => entry.id === panel)?.label ?? "";
 
   return (
-    <main className="game" data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-hero-level={hud.level} data-hero-hp={hud.hp} data-hero-max-hp={hud.maxHp} data-fx-level={simRef.current?.fx.some((entry) => entry.kind === "level" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal={simRef.current?.fx.some((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal-label={simRef.current?.fx.filter((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400).at(-1)?.label ?? ""} data-mode={mode} data-engaged={engaged} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0}>
+    <main className={`game${lowPower ? " low-power" : ""}`} data-low-power={lowPower ? "yes" : "no"} data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-hero-level={hud.level} data-hero-hp={hud.hp} data-hero-max-hp={hud.maxHp} data-fx-level={simRef.current?.fx.some((entry) => entry.kind === "level" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal={simRef.current?.fx.some((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal-label={simRef.current?.fx.filter((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400).at(-1)?.label ?? ""} data-mode={mode} data-engaged={engaged} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0}>
       <div className="stage-full" ref={stageRef}>
         <canvas ref={canvasRef} className="world-canvas" width={1280} height={800} aria-label="World map" />
       </div>
 
-      {shopVisit && shopVisit.phase !== "walk" && shopVisit.phase !== "leave" ? (
+      {!lowPower && shopVisit && shopVisit.phase !== "walk" && shopVisit.phase !== "leave" ? (
         <ShopScreen visit={shopVisit} gold={hud.gold} />
       ) : null}
 
+      {!lowPower ? (
+      <button type="button" className="low-power-btn" data-low-power-toggle="enter" onClick={enterLowPower}>
+        Low power
+      </button>
+      ) : null}
+
+      {!lowPower ? (
       <nav className="icon-dock" aria-label="Game panels">
         {PANELS.map((entry) => (
           <button
@@ -609,8 +679,9 @@ function Watch({ save }: { save: SaveBlob }) {
           </button>
         ))}
       </nav>
+      ) : null}
 
-      {panel && panel !== "map" && (
+      {!lowPower && panel && panel !== "map" && (
         <section className="menu-panel game-frame" data-panel={panel}>
           <div className="menu-head">
             <Glyph id={panel} size={32} />
@@ -766,7 +837,7 @@ function Watch({ save }: { save: SaveBlob }) {
         </section>
       )}
 
-      {goldOpen && panel === "inventory" && (
+      {!lowPower && goldOpen && panel === "inventory" && (
         <section className="item-dialog game-frame" data-item-dialog="gold" role="dialog" aria-label="Gold">
           <CloseButton label="Close item" onClick={() => setItemOpen(false)} />
           <div className="item-dialog-body">
@@ -780,7 +851,7 @@ function Watch({ save }: { save: SaveBlob }) {
         </section>
       )}
 
-      {itemOpen && selected && panel === "inventory" && (
+      {!lowPower && itemOpen && selected && panel === "inventory" && (
         <section className="item-dialog game-frame" data-item-dialog={selected.id} role="dialog" aria-label={plainName(selected.name)}>
           <CloseButton label="Close item" onClick={() => setItemOpen(false)} />
           <div className="item-dialog-body">
@@ -800,7 +871,7 @@ function Watch({ save }: { save: SaveBlob }) {
         </section>
       )}
 
-      {mapOpen && panel === "map" && (
+      {!lowPower && mapOpen && panel === "map" && (
         <div className="mapbox" data-map="open">
           <p className="map-caption game-frame">Explored {exploredCount} tiles</p>
           <CloseButton label="Close map" onClick={() => { setMapOpen(false); setPanel(null); }} />
@@ -845,6 +916,24 @@ function Watch({ save }: { save: SaveBlob }) {
           />
         </div>
       )}
+
+      {lowPower ? (
+        <section className="low-power-screen" data-low-power-screen="on" aria-live="polite">
+          <div className="low-power-card">
+            <h1>Low power</h1>
+            <p>The adventure keeps going. Drawing is paused to save energy.</p>
+            <p className="low-power-status" data-low-power-status="yes">
+              {hud.name} · {mode} · {place}
+              <br />
+              Position {hud.x.toFixed(2)}, {hud.y.toFixed(2)} · HP {hud.hp}/{hud.maxHp} · Lv {hud.level}
+            </p>
+            <p className="low-power-log" data-low-power-log="yes">{log.at(-1) ?? "Waiting for the next event."}</p>
+            <button type="button" className="low-power-leave" data-low-power-toggle="leave" onClick={leaveLowPower}>
+              Leave low power
+            </button>
+          </div>
+        </section>
+      ) : null}
     </main>
   );
 }
