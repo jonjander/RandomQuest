@@ -67,7 +67,7 @@ import {
   type Village,
   type WorldMap,
 } from "./world";
-import type { CombatMode, Hero, ItemDef, MonsterDef, SaveBlob, ShopKind, ShopPhase } from "./types";
+import type { CombatMode, DeathStash, Hero, InventorySlot, ItemDef, MonsterDef, SaveBlob, ShopKind, ShopPhase } from "./types";
 
 export type MonsterActor = {
   key: string;
@@ -161,7 +161,7 @@ export type Sim = {
   leavingVillage: boolean;
   questPatience: number;
   returnVillage: { x: number; y: number };
-  returnKind: "village" | "npc";
+  returnKind: "village" | "npc" | "stash";
   npcWait: number;
   resumeWalk: boolean;
   shopVisit: ShopVisit | null;
@@ -176,6 +176,9 @@ export type Sim = {
   viewHalfW: number;
   viewHalfH: number;
   spawnedOnScreen: number;
+  hpTrail: number[];
+  fleeGoal: { x: number; y: number } | null;
+  fleeUntil: number;
 };
 
 export const BAG_CAPACITY = 12;
@@ -184,7 +187,12 @@ export const ITEM_BAG_LIMIT = BAG_CAPACITY - 1;
 const TRAIL_LIMIT = 36;
 export const MONSTER_SIGHT = 7;
 export const HERO_SPEED = 0.96;
+export const FLEE_SPEED = 1.42;
 export const CHASE_SPEED = 1.28;
+const HP_TRAIL = 10;
+const FAST_DROP_SHARE = 0.45;
+const STASH_PICKUP = 1.15;
+const STASH_DANGER_RANGE = 11;
 export const WANDER_SPEED = 0.42;
 const ENGAGE_LIMIT = 4;
 const ARRIVE = 0.22;
@@ -259,6 +267,299 @@ function rememberExplored(sim: Sim): void {
 
 function hero(sim: Sim): Hero {
   return sim.save.hero;
+}
+
+function stashList(sim: Sim): DeathStash[] {
+  sim.save.stashes ??= [];
+  return sim.save.stashes;
+}
+
+function noteHp(sim: Sim): void {
+  sim.hpTrail.push(hero(sim).hp);
+  if (sim.hpTrail.length > HP_TRAIL) sim.hpTrail.splice(0, sim.hpTrail.length - HP_TRAIL);
+}
+
+function lifeFallingFast(sim: Sim): boolean {
+  if (sim.hpTrail.length < 3) return false;
+  const oldest = sim.hpTrail[0]!;
+  const newest = hero(sim).hp;
+  const drop = oldest - newest;
+  if (drop < Math.max(8, Math.ceil(hero(sim).maxHp * FAST_DROP_SHARE))) return false;
+  return newest <= hero(sim).maxHp * 0.4;
+}
+
+function monstersNear(sim: Sim, x: number, y: number, range: number): MonsterActor[] {
+  return sim.monsters.filter((actor) => actor.alive && dist(actor.x, actor.y, x, y) <= range);
+}
+
+function stashTooDangerous(sim: Sim, stash: DeathStash): boolean {
+  const h = hero(sim);
+  if (h.hp < h.maxHp * 0.42) return true;
+  const nearby = monstersNear(sim, stash.x, stash.y, STASH_DANGER_RANGE);
+  if (nearby.length >= 3) return true;
+  if (nearby.some((actor) => monsterDef(actor).level >= h.level + 2 || monsterDef(actor).elite)) return true;
+  const onPath = monstersNear(sim, h.x, h.y, 8);
+  if (onPath.length >= 3 && dist(h.x, h.y, stash.x, stash.y) > 6) return true;
+  return false;
+}
+
+function nearestStash(sim: Sim): DeathStash | null {
+  const h = hero(sim);
+  let best: DeathStash | null = null;
+  let bestDist = Infinity;
+  for (const stash of stashList(sim)) {
+    const gap = dist(h.x, h.y, stash.x, stash.y);
+    if (gap >= bestDist) continue;
+    best = stash;
+    bestDist = gap;
+  }
+  return best;
+}
+
+function collectDroppedItems(h: Hero): InventorySlot[] {
+  const items: InventorySlot[] = [];
+  const add = (itemId: number, qty: number) => {
+    if (itemId <= 0 || qty <= 0) return;
+    const slot = items.find((entry) => entry.itemId === itemId);
+    if (slot) slot.qty += qty;
+    else items.push({ itemId, qty });
+  };
+  for (const slot of h.inventory) add(slot.itemId, slot.qty);
+  if (h.weaponId > 0 && !items.some((slot) => slot.itemId === h.weaponId)) add(h.weaponId, 1);
+  if (h.armorId && !items.some((slot) => slot.itemId === h.armorId)) add(h.armorId, 1);
+  return items;
+}
+
+function equipFromBag(h: Hero): void {
+  const catalog = getCatalog();
+  let bestWeapon = 0;
+  let bestWeaponPower = -1;
+  let bestArmor: number | null = null;
+  let bestArmorPower = -1;
+  for (const slot of h.inventory) {
+    const item = catalog.itemById.get(slot.itemId);
+    if (!item || slot.qty <= 0) continue;
+    if (item.kind === "weapon" && item.power > bestWeaponPower) {
+      bestWeapon = item.id;
+      bestWeaponPower = item.power;
+    }
+    if (item.kind === "armor" && item.power > bestArmorPower) {
+      bestArmor = item.id;
+      bestArmorPower = item.power;
+    }
+  }
+  h.weaponId = bestWeapon;
+  h.armorId = bestArmor;
+}
+
+function dropDeathStash(sim: Sim): DeathStash {
+  const h = hero(sim);
+  const spot = canStand(sim.world, h.x, h.y) ? { x: h.x, y: h.y } : findNearestWalkable(sim.world, h.x, h.y);
+  const stash: DeathStash = {
+    x: spot.x,
+    y: spot.y,
+    gold: h.gold,
+    items: collectDroppedItems(h),
+    weaponId: h.weaponId,
+    armorId: h.armorId,
+  };
+  stashList(sim).push(stash);
+  return stash;
+}
+
+function wakeInNearestCity(sim: Sim, fromX: number, fromY: number): void {
+  const h = hero(sim);
+  const village = nearestVillage(sim.world, fromX, fromY);
+  const spot = resumeHeroSpot(sim.world, village.x, village.y);
+  h.x = spot.x;
+  h.y = spot.y;
+  h.hp = h.maxHp;
+  h.mp = h.maxMp;
+  h.poisoned = 0;
+  h.gold = 0;
+  h.inventory = [];
+  h.weaponId = 0;
+  h.armorId = null;
+  sim.save.foundVillages ??= [{ x: VILLAGE_X, y: VILLAGE_Y }];
+  if (!sim.save.foundVillages.some((entry) => entry.x === village.x && entry.y === village.y)) {
+    sim.save.foundVillages.push({ x: village.x, y: village.y });
+  }
+  sim.heroFromX = h.x;
+  sim.heroFromY = h.y;
+  sim.trail = [{ x: h.x, y: h.y }];
+  sim.wanderGoal = null;
+  sim.course = null;
+  sim.fleeGoal = null;
+  sim.fleeUntil = 0;
+  sim.hpTrail = [h.hp];
+  sim.houseTarget = null;
+  sim.shopVisit = null;
+  sim.leavingVillage = false;
+  restoreEngaged(sim);
+  leaveFight(sim);
+  clearChases(sim);
+  sim.mode = "village";
+  sim.returnVillage = { x: village.x, y: village.y };
+  sim.returnKind = "village";
+}
+
+function die(sim: Sim): void {
+  const h = hero(sim);
+  const fromX = h.x;
+  const fromY = h.y;
+  dropDeathStash(sim);
+  sim.save.deaths = (sim.save.deaths ?? 0) + 1;
+  const village = nearestVillage(sim.world, fromX, fromY);
+  const villageName = regionAt(village.x, village.y).villageName;
+  pushLog(sim, `${h.name} falls. Every belonging stays on the ground.`);
+  wakeInNearestCity(sim, fromX, fromY);
+  pushLog(sim, `${h.name} wakes in ${villageName} with empty hands.`);
+  if (sim.battle) {
+    sim.battle = {
+      title: sim.battle.title,
+      lines: [...sim.battle.lines, `${h.name} falls, and the belongings stay behind.`].slice(-8),
+      holdUntil: sim.tick + 8,
+    };
+  }
+  cue(sim, "hurt", "Fallen");
+}
+
+function maybeDie(sim: Sim): boolean {
+  if (hero(sim).hp >= 0) return false;
+  die(sim);
+  return true;
+}
+
+function tryPickupStash(sim: Sim): boolean {
+  const h = hero(sim);
+  const stashes = stashList(sim);
+  let picked = false;
+  for (let i = stashes.length - 1; i >= 0; i--) {
+    const stash = stashes[i]!;
+    if (dist(h.x, h.y, stash.x, stash.y) > STASH_PICKUP) continue;
+    h.gold += stash.gold;
+    stash.gold = 0;
+    const leftover: InventorySlot[] = [];
+    for (const slot of stash.items) {
+      let remaining = slot.qty;
+      while (remaining > 0) {
+        if (!canHoldStashItem(h, slot.itemId)) break;
+        addItem(h, slot.itemId, 1);
+        remaining -= 1;
+      }
+      if (remaining > 0) leftover.push({ itemId: slot.itemId, qty: remaining });
+    }
+    stash.items = leftover;
+    equipFromBag(h);
+    if (stash.gold <= 0 && stash.items.length === 0) {
+      stashes.splice(i, 1);
+      pushLog(sim, `${h.name} gathers the fallen belongings.`);
+      cue(sim, "loot");
+    } else {
+      pushLog(sim, `${h.name} gathers what the bag can hold and leaves the rest.`);
+    }
+    picked = true;
+  }
+  sim.save.stashes = stashes;
+  return picked;
+}
+
+function pickFleeGoal(sim: Sim): { x: number; y: number } {
+  const h = hero(sim);
+  const threats = monstersNear(sim, h.x, h.y, 18);
+  let ax = 0;
+  let ay = 0;
+  if (threats.length > 0) {
+    for (const actor of threats) {
+      ax += actor.x;
+      ay += actor.y;
+    }
+    ax /= threats.length;
+    ay /= threats.length;
+  } else {
+    ax = h.x - (sim.lastDx || 1);
+    ay = h.y - (sim.lastDy || 0);
+  }
+  const away = Math.atan2(h.y - ay, h.x - ax);
+  const angles = [away, away + 0.5, away - 0.5, away + 1.1, away - 1.1, away + Math.PI / 2, away - Math.PI / 2];
+  let best: { x: number; y: number; score: number } | null = null;
+  for (const angle of angles) {
+    for (const reach of [10, 14, 18]) {
+      const tx = h.x + Math.cos(angle) * reach;
+      const ty = h.y + Math.sin(angle) * reach;
+      if (!canStand(sim.world, tx, ty) || hasTree(sim.world, tx + 0.5, ty + 0.5)) continue;
+      let threat = 0;
+      for (const actor of threats) threat += 1 / Math.max(0.6, dist(tx, ty, actor.x, actor.y));
+      const score = dist(tx, ty, ax, ay) - threat * 4;
+      if (!best || score > best.score) best = { x: tx, y: ty, score };
+    }
+  }
+  if (best) return { x: best.x, y: best.y };
+  return { x: h.x + Math.cos(away) * 8, y: h.y + Math.sin(away) * 8 };
+}
+
+function beginFlee(sim: Sim, line: string): void {
+  const h = hero(sim);
+  if (sim.mode === "fleeing" && sim.fleeGoal) {
+    sim.fleeUntil = Math.max(sim.fleeUntil, sim.tick + 18);
+    return;
+  }
+  restoreEngaged(sim);
+  leaveFight(sim);
+  sim.mode = "fleeing";
+  sim.fleeGoal = pickFleeGoal(sim);
+  sim.fleeUntil = sim.tick + 32;
+  sim.course = null;
+  cue(sim, "retreat");
+  if (sim.battle) sim.battle = { ...sim.battle, holdUntil: sim.tick + 8 };
+  pushLog(sim, line || `${h.name} sees life falling too fast and flees.`);
+}
+
+function fleeing(sim: Sim): void {
+  const h = hero(sim);
+  drinkIfNeeded(sim);
+  tryPickupStash(sim);
+  const close = monstersNear(sim, h.x, h.y, 7);
+  if (sim.tick >= sim.fleeUntil && close.length === 0 && !lifeFallingFast(sim)) {
+    sim.fleeGoal = null;
+    if (h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
+      sim.mode = "returning";
+      sim.returnKind = "village";
+      sim.returnVillage = nearestFoundVillage(sim);
+      cue(sim, "retreat");
+      pushLog(sim, `${h.name} is weakened and turns back toward the village.`);
+      return;
+    }
+    sim.mode = "explore";
+    sim.resumeWalk = true;
+    return;
+  }
+  if (!sim.fleeGoal || arrivedAt(h.x, h.y, sim.fleeGoal.x, sim.fleeGoal.y, 0.6) || close.some((actor) => dist(h.x, h.y, actor.x, actor.y) < 3.2)) {
+    sim.fleeGoal = pickFleeGoal(sim);
+    sim.course = null;
+  }
+  if (!walkTo(sim, sim.fleeGoal.x, sim.fleeGoal.y, FLEE_SPEED)) {
+    const alt = findNearestWalkable(sim.world, sim.fleeGoal.x, sim.fleeGoal.y);
+    if (!walkTo(sim, alt.x, alt.y, FLEE_SPEED)) unstickToward(sim, alt.x, alt.y);
+  }
+}
+
+function maybeFetchStash(sim: Sim): boolean {
+  const stash = nearestStash(sim);
+  if (!stash) return false;
+  if (hero(sim).hp <= Math.max(4, Math.floor(hero(sim).maxHp * 0.45))) return false;
+  if (stashTooDangerous(sim, stash)) return false;
+  const h = hero(sim);
+  if (dist(h.x, h.y, stash.x, stash.y) <= STASH_PICKUP) {
+    tryPickupStash(sim);
+    return true;
+  }
+  sim.mode = "returning";
+  sim.returnKind = "stash";
+  sim.returnVillage = { x: stash.x, y: stash.y };
+  const line = `${h.name} heads back for the fallen belongings.`;
+  if (sim.save.log[0] !== line) pushLog(sim, line);
+  return true;
 }
 
 function monsterDef(actor: MonsterActor): MonsterDef {
@@ -680,6 +981,7 @@ function engageAdjacent(sim: Sim): void {
     }
     return;
   }
+  if (sim.mode === "fleeing") return;
   if (sim.mode !== "explore" && sim.mode !== "returning") return;
   if (sim.battle && sim.battle.holdUntil > sim.tick) return;
   const foe = adjacentThreat(sim);
@@ -701,6 +1003,8 @@ export function createSim(save: SaveBlob): Sim {
   save.pathStep ??= 0;
   save.metNpcs ??= [];
   save.clearedAreas = (save.clearedAreas ?? []).filter((zone) => zone.until > Date.now()).slice(-40);
+  save.stashes = (save.stashes ?? []).filter((stash) => Number.isFinite(stash.x) && Number.isFinite(stash.y));
+  save.deaths ??= 0;
   const monsters: MonsterActor[] = [];
   const startView: Sim = {
     save,
@@ -788,6 +1092,9 @@ export function createSim(save: SaveBlob): Sim {
     viewHalfW: DEFAULT_VIEW_HALF_W,
     viewHalfH: DEFAULT_VIEW_HALF_H,
     spawnedOnScreen: 0,
+    hpTrail: [save.hero.hp],
+    fleeGoal: null,
+    fleeUntil: 0,
   };
 }
 
@@ -1094,7 +1401,9 @@ function recoverIfStuck(sim: Sim, fromX: number, fromY: number): void {
   const stalled = sim.stillTicks >= 10 || sim.paceTicks >= 18;
   if (!stalled) return;
   if (sim.tick - sim.lastRecoverTick < 8) return;
-  const goal = sim.mode === "returning"
+  const goal = sim.mode === "fleeing"
+    ? sim.fleeGoal ?? sim.returnVillage
+    : sim.mode === "returning"
     ? sim.returnVillage
     : sim.wanderGoal ?? sim.returnVillage;
   sim.course = null;
@@ -1112,6 +1421,8 @@ function recoverIfStuck(sim: Sim, fromX: number, fromY: number): void {
     sim.wanderGoal = pickWanderGoal(sim);
     sim.wanderAge = 0;
     walkTo(sim, sim.wanderGoal.x, sim.wanderGoal.y);
+  } else if (sim.mode === "fleeing" && sim.fleeGoal) {
+    walkTo(sim, sim.fleeGoal.x, sim.fleeGoal.y, FLEE_SPEED);
   } else if (sim.mode === "returning") {
     walkTo(sim, sim.returnVillage.x, sim.returnVillage.y);
   } else if (sim.mode === "direct" || sim.mode === "turns") {
@@ -1219,7 +1530,7 @@ function walkWildGoal(sim: Sim, tx: number, ty: number): boolean {
   return walkTo(sim, tx, ty);
 }
 
-function walkTo(sim: Sim, tx: number, ty: number): boolean {
+function walkTo(sim: Sim, tx: number, ty: number, speed = HERO_SPEED): boolean {
   const h = hero(sim);
   if (arrivedAt(h.x, h.y, tx, ty)) {
     sim.course = null;
@@ -1230,7 +1541,7 @@ function walkTo(sim: Sim, tx: number, ty: number): boolean {
   }
   const course = sim.course;
   if (!course || course.distance <= 0.02) return false;
-  const step = Math.min(HERO_SPEED, dist(h.x, h.y, course.destX, course.destY), Math.max(0.08, course.distance));
+  const step = Math.min(speed, dist(h.x, h.y, course.destX, course.destY), Math.max(0.08, course.distance));
   const nx = h.x + Math.cos(course.heading) * step;
   const ny = h.y + Math.sin(course.heading) * step;
   const slid = trySlide(sim.world, h.x, h.y, nx, ny);
@@ -1238,7 +1549,7 @@ function walkTo(sim: Sim, tx: number, ty: number): boolean {
     sim.course = planHeroCourse(sim.world, sim.explored, h.x, h.y, tx, ty);
     const retry = sim.course;
     if (!retry) return false;
-    const retryStep = Math.min(HERO_SPEED, dist(h.x, h.y, retry.destX, retry.destY));
+    const retryStep = Math.min(speed, dist(h.x, h.y, retry.destX, retry.destY));
     const rx = h.x + Math.cos(retry.heading) * retryStep;
     const ry = h.y + Math.sin(retry.heading) * retryStep;
     const again = trySlide(sim.world, h.x, h.y, rx, ry);
@@ -1371,6 +1682,11 @@ function armorPower(h: Hero): number {
 function canTakeLoot(h: Hero, itemId: number): boolean {
   if (h.inventory.some((entry) => entry.itemId === itemId)) return true;
   return h.inventory.length < ITEM_BAG_LIMIT - 1;
+}
+
+function canHoldStashItem(h: Hero, itemId: number): boolean {
+  if (h.inventory.some((entry) => entry.itemId === itemId)) return true;
+  return h.inventory.length < ITEM_BAG_LIMIT;
 }
 
 function addItem(h: Hero, itemId: number, qty = 1): void {
@@ -1530,7 +1846,13 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
 
 function wound(sim: Sim, amount: number): void {
   const h = hero(sim);
-  h.hp = Math.max(1, h.hp - Math.max(1, amount));
+  h.hp = h.hp - Math.max(1, amount);
+  noteHp(sim);
+  if (maybeDie(sim)) return;
+  if (lifeFallingFast(sim)) {
+    beginFlee(sim, `${h.name} sees life falling too fast and flees.`);
+    return;
+  }
   if (h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
     sim.mode = "returning";
     sim.returnVillage = nearestFoundVillage(sim);
@@ -1660,6 +1982,12 @@ function foeStrike(sim: Sim, actor: MonsterActor, magicBonus: number): void {
     turn.foeHp = actor.hp;
   }
   if (sim.mode !== "direct" && sim.mode !== "turns") return;
+  if (lifeFallingFast(sim)) {
+    const flee = `${h.name} breaks off and flees.`;
+    noteBattle(sim, battleTitle(sim), flee);
+    beginFlee(sim, flee);
+    return;
+  }
   if (sim.mode === "turns" && h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
     const flee = `${h.name} breaks off and flees toward the village.`;
     cue(sim, "retreat");
@@ -2145,9 +2473,13 @@ function visitHouse(sim: Sim): boolean {
 function explore(sim: Sim): void {
   const h = hero(sim);
   drinkIfNeeded(sim);
+  tryPickupStash(sim);
+  if (maybeFetchStash(sim)) return;
   if (h.poisoned > 0) {
     h.poisoned -= 1;
-    h.hp = Math.max(1, h.hp - 1);
+    h.hp -= 1;
+    noteHp(sim);
+    if (maybeDie(sim)) return;
   }
   const fetchNotes = noteFetch(sim.save, h.x, h.y);
   for (const line of fetchNotes) pushLog(sim, line);
@@ -2252,6 +2584,32 @@ function explore(sim: Sim): void {
 function returning(sim: Sim): void {
   const h = hero(sim);
   const target = sim.returnVillage ?? nearestFoundVillage(sim);
+  if (sim.returnKind === "stash") {
+    const stash = nearestStash(sim);
+    if (!stash) {
+      sim.mode = "explore";
+      sim.returnKind = "village";
+      return;
+    }
+    if (stashTooDangerous(sim, stash) && dist(h.x, h.y, stash.x, stash.y) > 8) {
+      sim.mode = "explore";
+      sim.returnKind = "village";
+      return;
+    }
+    sim.returnVillage = { x: stash.x, y: stash.y };
+    if (dist(h.x, h.y, stash.x, stash.y) <= STASH_PICKUP) {
+      tryPickupStash(sim);
+      sim.mode = "explore";
+      sim.returnKind = "village";
+      return;
+    }
+    if (!walkTo(sim, stash.x, stash.y)) {
+      const alt = findNearestWalkable(sim.world, stash.x, stash.y);
+      if (!walkTo(sim, alt.x, alt.y)) unstickToward(sim, alt.x, alt.y);
+    }
+    tryPickupStash(sim);
+    return;
+  }
   if (sim.returnKind === "npc") {
     if (dist(h.x, h.y, target.x, target.y) <= 1.2) {
       meetWildNpc(sim);
@@ -2289,9 +2647,19 @@ export function stepSim(sim: Sim): void {
   refreshMonsters(sim);
   keepMonstersWild(sim.world, sim.monsters);
   const h = hero(sim);
-  if (h.hp < 1) h.hp = 1;
+  noteHp(sim);
+  if (maybeDie(sim)) {
+    rememberTrail(sim);
+    rememberExplored(sim);
+    sim.drawBlend = 1;
+    return;
+  }
+  if (sim.mode !== "village" && sim.mode !== "shop" && sim.mode !== "fleeing" && lifeFallingFast(sim)) {
+    beginFlee(sim, `${h.name} sees life falling too fast and flees.`);
+  }
   if (sim.mode === "direct") resolveDirect(sim);
   else if (sim.mode === "turns") resolveTurn(sim);
+  else if (sim.mode === "fleeing") fleeing(sim);
   else if (sim.mode === "returning") returning(sim);
   else if (sim.mode === "village") {
     villageTurn(sim);
@@ -2315,6 +2683,7 @@ export function stepSim(sim: Sim): void {
   else explore(sim);
   chaseSeenHero(sim);
   engageAdjacent(sim);
+  tryPickupStash(sim);
   rememberTrail(sim);
   recoverIfStuck(sim, fromX, fromY);
   rememberExplored(sim);
@@ -2346,6 +2715,7 @@ export function modeLabel(mode: CombatMode): string {
   if (mode === "direct") return "Battle in the world";
   if (mode === "turns") return "Turn-based battle";
   if (mode === "returning") return "Returning";
+  if (mode === "fleeing") return "Fleeing";
   if (mode === "village") return "In the village";
   if (mode === "shop") return "Shopping";
   return "Wandering";

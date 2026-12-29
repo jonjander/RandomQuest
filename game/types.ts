@@ -109,6 +109,15 @@ export type TileId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
 export type InventorySlot = { itemId: number; qty: number };
 
+export type DeathStash = {
+  x: number;
+  y: number;
+  gold: number;
+  items: InventorySlot[];
+  weaponId: number;
+  armorId: number | null;
+};
+
 export type Hero = {
   name: string;
   race: RaceId;
@@ -143,6 +152,8 @@ export type SaveBlob = {
   log: string[];
   explored?: string;
   clearedAreas?: Array<{ x: number; y: number; until: number }>;
+  stashes?: DeathStash[];
+  deaths?: number;
   quests?: Quest[];
   questsDone?: number;
   foundVillages?: Array<{ x: number; y: number }>;
@@ -150,7 +161,7 @@ export type SaveBlob = {
   metNpcs?: string[];
 };
 
-export type CombatMode = "explore" | "direct" | "turns" | "returning" | "village" | "shop";
+export type CombatMode = "explore" | "direct" | "turns" | "returning" | "fleeing" | "village" | "shop";
 
 export type ShopKind = "weaponsmith" | "druid" | "baker" | "mage" | "shieldmaker" | "alchemist";
 

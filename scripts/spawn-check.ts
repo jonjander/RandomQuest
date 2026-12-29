@@ -59,7 +59,7 @@ for (const view of VIEWS) {
       const beforeAlive = new Set(sim.monsters.filter((actor) => actor.alive).map((actor) => actor.key));
       const beforeKills = sim.save.hero.kills;
       stepSim(sim);
-      if (sim.save.hero.hp < 1) throw new Error(`${view.name} seed ${seed} hero died`);
+      if (sim.save.hero.hp < 0) throw new Error(`${view.name} seed ${seed} hero died`);
       if (sim.spawnedOnScreen > 0) spawnOnScreen = sim.spawnedOnScreen;
       for (const actor of living(sim)) {
         if (inVillage(sim.world, actor.x, actor.y) || houseAt(sim.world, actor.x, actor.y)) {

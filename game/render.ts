@@ -1282,6 +1282,17 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
     });
   }
 
+  for (const stash of sim.save.stashes ?? []) {
+    if (!isExplored(sim.explored, stash.x, stash.y)) continue;
+    const sx = stash.x * TILE - camX;
+    const sy = stash.y * TILE - camY;
+    if (sx < -TILE || sy < -TILE || sx > worldViewW + TILE || sy > worldViewH + TILE) continue;
+    pieces.push({
+      depth: stash.y + 0.15,
+      draw: () => drawDeathStash(ctx, sx, sy),
+    });
+  }
+
   for (const actor of sim.monsters) {
     if (!actor.alive || !isExplored(sim.explored, actor.x, actor.y)) continue;
     if (inVillage(sim.world, actor.x, actor.y) || houseAt(sim.world, actor.x, actor.y)) continue;
@@ -1396,6 +1407,14 @@ function lifeFill(ratio: number, who: "hero" | "foe"): string {
   if (ratio <= 0.28) return "#d04040";
   if (ratio <= 0.55) return "#e0b040";
   return who === "hero" ? "#4caf62" : "#d06048";
+}
+
+function drawDeathStash(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
+  rect(ctx, sx + 3, sy + 12, 10, 3, "rgba(20,16,10,0.28)");
+  rect(ctx, sx + 4, sy + 6, 8, 7, "#6a4528");
+  rect(ctx, sx + 5, sy + 7, 6, 5, "#8a5a32");
+  rect(ctx, sx + 6, sy + 4, 4, 3, "#c4a060");
+  rect(ctx, sx + 7, sy + 8, 2, 2, "#f0d878");
 }
 
 function drawLifeBar(

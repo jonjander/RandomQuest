@@ -51,6 +51,7 @@ async function main() {
   assertSame("explored", restored.explored, snapshot.explored);
   assertSame("log", restored.log, snapshot.log);
   assertSame("foundVillages", restored.foundVillages, snapshot.foundVillages);
+  assertSame("stashes", restored.stashes ?? [], snapshot.stashes ?? []);
   assertSame("part restore hero", fromParts.hero, snapshot.hero);
 
   const resumed = createSim(structuredClone(restored));

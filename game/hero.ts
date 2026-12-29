@@ -132,6 +132,6 @@ export function refreshVitals(hero: Hero): void {
   const mpRatio = hero.maxMp > 0 ? hero.mp / hero.maxMp : 1;
   hero.maxHp = next.maxHp;
   hero.maxMp = next.maxMp;
-  hero.hp = Math.max(1, Math.round(hero.maxHp * hpRatio));
+  hero.hp = Math.round(hero.maxHp * hpRatio);
   hero.mp = Math.max(0, Math.round(hero.maxMp * mpRatio));
 }

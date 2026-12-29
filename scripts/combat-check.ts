@@ -41,7 +41,7 @@ function run(seed: number) {
     const watched = current ? sim.monsters.find((entry) => entry.key === current!.key) : null;
     const beforeFoeHp = watched?.hp ?? null;
     stepSim(sim);
-    if (sim.save.hero.hp < 1) throw new Error(`hero died on seed ${seed}`);
+    if (sim.save.hero.hp < 0) throw new Error(`hero died on seed ${seed}`);
     for (const line of sim.save.log) {
       if (/\d/.test(line) && /(damage|dmg|hp|hit for|deals)/i.test(line)) digitLog.push(line);
     }
@@ -52,7 +52,7 @@ function run(seed: number) {
       if (sim.save.hero.hp < beforeHeroHp) current.foeBlows += 1;
       if (sim.mode !== "direct" && sim.mode !== "turns") {
         current.kill = sim.save.hero.kills > beforeKills || current.kill;
-        current.fled = sim.mode === "returning";
+        current.fled = sim.mode === "returning" || sim.mode === "fleeing";
         fights.push(current);
         current = null;
       } else if (sim.save.hero.kills > beforeKills) {

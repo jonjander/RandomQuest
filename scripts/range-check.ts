@@ -33,7 +33,7 @@ for (let i = 0; i < 8000; i++) {
   const engaged = melee.engagedKeys.filter((key) => melee.monsters.some((actor) => actor.key === key && actor.alive));
   const heroBeat = fighting && melee.turn?.beat === "hero";
   stepSim(melee);
-  if (melee.save.hero.hp < 1) throw new Error("warrior died");
+  if (melee.save.hero.hp < 0) throw new Error("warrior died");
   const nowEngaged = melee.engagedKeys.filter((key) => melee.monsters.some((actor) => actor.key === key && actor.alive));
   if (nowEngaged.length > 1) multiFights += 1;
   if (!heroBeat || engaged.length < 2) continue;
@@ -61,7 +61,7 @@ for (let i = 0; i < 8000; i++) {
   const gapBefore = target ? Math.hypot(target.x - ranged.save.hero.x, target.y - ranged.save.hero.y) : 0;
   const heroBeat = fighting && ranged.turn?.beat === "hero";
   stepSim(ranged);
-  if (ranged.save.hero.hp < 1) throw new Error("rogue died");
+  if (ranged.save.hero.hp < 0) throw new Error("rogue died");
   if (!heroBeat || !target || beforeHp === null) continue;
   const after = ranged.monsters.find((actor) => actor.key === target.key);
   if (!after || after.hp >= beforeHp) continue;

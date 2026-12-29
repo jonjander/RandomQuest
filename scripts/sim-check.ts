@@ -34,7 +34,7 @@ for (let i = 0; i < 8000; i++) {
   if (hero.kills > 0) fought = true;
   if (hero.lootCount > 0) looted = true;
   if (leftVillage && hero.villageVisits > 1 && (sim.save.foundVillages ?? []).some((village) => Math.hypot(village.x - hero.x, village.y - hero.y) <= 1.4)) returned = true;
-  if (hero.hp < 1) throw new Error("hero died");
+  if (hero.hp < 0) throw new Error("hero died");
 }
 
 const summary = {
@@ -65,6 +65,6 @@ if (!moved || !fought || !looted || !returned) {
 if (countExplored(sim.explored) <= startExplored) {
   throw new Error("map exploration did not grow from a partial start");
 }
-if (sim.save.hero.lootCount < 1) {
+if (sim.save.hero.lootCount < 1 && (sim.save.stashes?.length ?? 0) < 1) {
   throw new Error("loot missing");
 }

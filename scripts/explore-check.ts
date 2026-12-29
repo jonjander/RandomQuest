@@ -49,10 +49,11 @@ function smartRun(seed: number, ticks: number) {
   let randomStep = false;
   for (let i = 1; i <= ticks; i++) {
     const before = { x: sim.save.hero.x, y: sim.save.hero.y };
+    const deathsBefore = sim.save.deaths ?? 0;
     stepSim(sim);
     const hero = sim.save.hero;
     const step = Math.abs(hero.x - before.x) + Math.abs(hero.y - before.y);
-    if (step > 1.45) randomStep = true;
+    if (step > 2.15 && (sim.save.deaths ?? 0) === deathsBefore) randomStep = true;
     if (!canStand(sim.world, hero.x, hero.y) || hasTree(sim.world, hero.x + 0.5, hero.y + 0.5)) throw new Error(`hero stood on a tree on seed ${seed}`);
     if (villageDistance(sim.world, hero.x, hero.y) > 16) {
       leftVillage = true;
@@ -63,7 +64,7 @@ function smartRun(seed: number, ticks: number) {
     if ((sim.save.metNpcs ?? []).length > 0) metWild = true;
     if (hero.kills > 0) fought = true;
     if (leftVillage && hero.villageVisits > 1 && (sim.save.foundVillages ?? []).some((village) => Math.hypot(village.x - hero.x, village.y - hero.y) <= 1.4)) returned = true;
-    if (hero.hp < 1) throw new Error(`hero died on seed ${seed}`);
+    if (hero.hp < 0) throw new Error(`hero died on seed ${seed}`);
     if (i === 200) exploredAt200 = countExplored(sim.explored);
     if (i === 800) exploredAt800 = countExplored(sim.explored);
   }

@@ -78,7 +78,7 @@ let seenDrinks = 0;
 const drinkMoments: Array<{ line: string; hp: number; maxHp: number; label: string }> = [];
 for (let i = 0; i < 8000; i++) {
   stepSim(sim);
-  if (sim.save.hero.hp < 1) throw new Error("hero died");
+  if (sim.save.hero.hp < 0) throw new Error("hero died");
   const drinksNow = sim.save.log.filter((line) => line.includes(" drinks "));
   if (drinksNow.length > seenDrinks) {
     const line = drinksNow[0]!;

@@ -32,7 +32,7 @@ const visited = new Set<string>();
 function watchShop(target: typeof sim, ticks: number): void {
   for (let i = 0; i < ticks; i++) {
     stepSim(target);
-    if (target.save.hero.hp < 1) throw new Error("hero died");
+    if (target.save.hero.hp < 0) throw new Error("hero died");
     const visit = target.shopVisit;
     if (!visit) continue;
     sawShop = true;

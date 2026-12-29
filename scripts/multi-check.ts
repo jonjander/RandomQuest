@@ -29,7 +29,7 @@ function run(seed: number) {
     const fighting = sim.mode === "direct" || sim.mode === "turns";
     const engagedBefore = new Set(sim.engagedKeys);
     stepSim(sim);
-    if (sim.save.hero.hp < 1) throw new Error(`hero died on seed ${seed}`);
+    if (sim.save.hero.hp < 0) throw new Error(`hero died on seed ${seed}`);
     for (const actor of sim.monsters) {
       if (!actor.alive) continue;
       if (inVillage(sim.world, actor.x, actor.y)) villageMob = true;

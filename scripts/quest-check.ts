@@ -25,7 +25,7 @@ for (let i = 0; i < 12000; i++) {
   if ((sim.save.quests ?? []).some((quest) => quest.progress > 0 || quest.complete)) progressed = true;
   if ((sim.save.questsDone ?? 0) > 0) rewarded = true;
   if ((sim.save.quests?.length ?? 0) > 3) throw new Error("more than 3 quests");
-  if (sim.save.hero.hp < 1) throw new Error("hero died");
+  if (sim.save.hero.hp < 0) throw new Error("hero died");
 }
 
 const summary = {

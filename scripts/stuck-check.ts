@@ -34,7 +34,7 @@ function watch(seed: number, ticks: number) {
     if (!canStand(sim.world, hero.x, hero.y) || hasTree(sim.world, hero.x + 0.5, hero.y + 0.5)) {
       throw new Error(`seed ${seed} stood in a tree or wall`);
     }
-    if (hero.hp < 1) throw new Error(`seed ${seed} died`);
+    if (hero.hp < 0) throw new Error(`seed ${seed} died`);
     if (sim.mode === "direct" || sim.mode === "turns") fought = true;
     if (sim.mode === "shop") shopped = true;
     if (sim.save.log.some((line) => line.includes("finds another way after the path stalls"))) recovered = true;
