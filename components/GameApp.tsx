@@ -20,6 +20,21 @@ const BAG_SLOTS = BAG_CAPACITY;
 
 type Panel = "stats" | "log" | "inventory" | "map" | "board" | "quests" | "level" | "attrs" | "minimap" | "battle";
 
+function nearestStashCoord(sim: Sim | null, axis: "x" | "y"): number | "" {
+  const hero = sim?.save.hero;
+  const stashes = sim?.save.stashes ?? [];
+  if (!hero || stashes.length === 0) return "";
+  let best = stashes[0]!;
+  let bestDist = Math.hypot(best.x - hero.x, best.y - hero.y);
+  for (const stash of stashes) {
+    const gap = Math.hypot(stash.x - hero.x, stash.y - hero.y);
+    if (gap >= bestDist) continue;
+    best = stash;
+    bestDist = gap;
+  }
+  return best[axis];
+}
+
 const PANELS: Array<{ id: Panel; label: string }> = [
   { id: "stats", label: "Stats" },
   { id: "log", label: "Event log" },
@@ -679,7 +694,7 @@ function Watch({ save, onRestore }: { save: SaveBlob; onRestore: (save: SaveBlob
   const panelLabel = PANELS.find((entry) => entry.id === panel)?.label ?? "";
 
   return (
-    <main className={`game${lowPower ? " low-power" : ""}`} data-low-power={lowPower ? "yes" : "no"} data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-hero-level={hud.level} data-hero-hp={hud.hp} data-hero-max-hp={hud.maxHp} data-fx-level={simRef.current?.fx.some((entry) => entry.kind === "level" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal={simRef.current?.fx.some((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal-label={simRef.current?.fx.filter((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400).at(-1)?.label ?? ""} data-mode={mode} data-engaged={engaged} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0} data-hero-kills={hud.kills} data-living-mobs={simRef.current?.monsters.filter((actor) => actor.alive).length ?? 0} data-onscreen-mobs={simRef.current ? simRef.current.monsters.filter((actor) => actor.alive && Math.abs(actor.x - hud.x) <= (simRef.current?.viewHalfW ?? 14) + 2.5 && Math.abs(actor.y - hud.y) <= (simRef.current?.viewHalfH ?? 16) + 2.5).length : 0} data-spawn-on-screen={simRef.current?.spawnedOnScreen ?? 0} data-hero-gold={hud.gold} data-hero-items={hud.inventory.length} data-hero-weapon={hud.weaponId} data-deaths={simRef.current?.save.deaths ?? 0} data-stash-count={simRef.current?.save.stashes?.length ?? 0} data-stash-x={simRef.current?.save.stashes?.[0]?.x ?? ""} data-stash-y={simRef.current?.save.stashes?.[0]?.y ?? ""} data-flee-x={simRef.current?.fleeGoal?.x ?? ""} data-flee-y={simRef.current?.fleeGoal?.y ?? ""}>
+    <main className={`game${lowPower ? " low-power" : ""}`} data-low-power={lowPower ? "yes" : "no"} data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-hero-level={hud.level} data-hero-hp={hud.hp} data-hero-max-hp={hud.maxHp} data-fx-level={simRef.current?.fx.some((entry) => entry.kind === "level" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal={simRef.current?.fx.some((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal-label={simRef.current?.fx.filter((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400).at(-1)?.label ?? ""} data-mode={mode} data-engaged={engaged} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0} data-hero-kills={hud.kills} data-living-mobs={simRef.current?.monsters.filter((actor) => actor.alive).length ?? 0} data-onscreen-mobs={simRef.current ? simRef.current.monsters.filter((actor) => actor.alive && Math.abs(actor.x - hud.x) <= (simRef.current?.viewHalfW ?? 14) + 2.5 && Math.abs(actor.y - hud.y) <= (simRef.current?.viewHalfH ?? 16) + 2.5).length : 0} data-spawn-on-screen={simRef.current?.spawnedOnScreen ?? 0} data-hero-gold={hud.gold} data-hero-items={hud.inventory.length} data-hero-weapon={hud.weaponId} data-deaths={simRef.current?.save.deaths ?? 0} data-stash-count={simRef.current?.save.stashes?.length ?? 0} data-stash-x={nearestStashCoord(simRef.current, "x")} data-stash-y={nearestStashCoord(simRef.current, "y")} data-flee-x={simRef.current?.fleeGoal?.x ?? ""} data-flee-y={simRef.current?.fleeGoal?.y ?? ""}>
       <div className="stage-full" ref={stageRef}>
         <canvas ref={canvasRef} className="world-canvas" width={1280} height={800} aria-label="World map" />
       </div>

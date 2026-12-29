@@ -296,9 +296,12 @@ function stashTooDangerous(sim: Sim, stash: DeathStash): boolean {
   const h = hero(sim);
   if (h.hp < h.maxHp * 0.42) return true;
   const nearby = monstersNear(sim, stash.x, stash.y, STASH_DANGER_RANGE);
+  const unarmed = h.weaponId <= 0 || h.inventory.length === 0;
+  if (unarmed && nearby.length > 0) return true;
   if (nearby.length >= 3) return true;
   if (nearby.some((actor) => monsterDef(actor).level >= h.level + 2 || monsterDef(actor).elite)) return true;
-  const onPath = monstersNear(sim, h.x, h.y, 8);
+  const onPath = monstersNear(sim, h.x, h.y, unarmed ? 12 : 8);
+  if (unarmed && onPath.length > 0 && dist(h.x, h.y, stash.x, stash.y) > 4) return true;
   if (onPath.length >= 3 && dist(h.x, h.y, stash.x, stash.y) > 6) return true;
   return false;
 }
@@ -2591,9 +2594,13 @@ function returning(sim: Sim): void {
       sim.returnKind = "village";
       return;
     }
-    if (stashTooDangerous(sim, stash) && dist(h.x, h.y, stash.x, stash.y) > 8) {
+    if (stashTooDangerous(sim, stash) && dist(h.x, h.y, stash.x, stash.y) > 4) {
       sim.mode = "explore";
       sim.returnKind = "village";
+      return;
+    }
+    if ((h.weaponId <= 0 || h.inventory.length === 0) && monstersNear(sim, h.x, h.y, 8).length > 0 && dist(h.x, h.y, stash.x, stash.y) > 3) {
+      beginFlee(sim, `${h.name} leaves the dangerous road and waits to recover the fallen belongings.`);
       return;
     }
     sim.returnVillage = { x: stash.x, y: stash.y };

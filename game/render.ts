@@ -1410,11 +1410,12 @@ function lifeFill(ratio: number, who: "hero" | "foe"): string {
 }
 
 function drawDeathStash(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
-  rect(ctx, sx + 3, sy + 12, 10, 3, "rgba(20,16,10,0.28)");
-  rect(ctx, sx + 4, sy + 6, 8, 7, "#6a4528");
-  rect(ctx, sx + 5, sy + 7, 6, 5, "#8a5a32");
-  rect(ctx, sx + 6, sy + 4, 4, 3, "#c4a060");
-  rect(ctx, sx + 7, sy + 8, 2, 2, "#f0d878");
+  rect(ctx, sx + 1, sy + 13, 14, 3, "rgba(20,16,10,0.32)");
+  rect(ctx, sx + 2, sy + 5, 12, 9, "#5a3418");
+  rect(ctx, sx + 3, sy + 6, 10, 7, "#8a5a32");
+  rect(ctx, sx + 4, sy + 3, 8, 4, "#c4a060");
+  rect(ctx, sx + 6, sy + 8, 4, 3, "#f0d878");
+  rect(ctx, sx + 11, sy + 9, 2, 2, "#e0b040");
 }
 
 function drawLifeBar(
