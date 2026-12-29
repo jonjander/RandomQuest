@@ -87,10 +87,10 @@ for (let i = 1; i <= 4200; i++) {
     hardStill += 1;
     hardMaxStill = Math.max(hardMaxStill, hardStill);
   } else hardStill = 0;
-  if (Math.hypot(hard.save.hero.x - 220, hard.save.hero.y - 35) > 3) leftPocket = true;
+  if (Math.hypot(hard.save.hero.x - 339, hard.save.hero.y - 35) > 3) leftPocket = true;
 }
 if (hardMaxStill > 36) throw new Error(`seed 1717971 stayed still for ${hardMaxStill} ticks`);
-if (!leftPocket && hard.save.hero.x === 220 && Math.abs(hard.save.hero.y - 35) < 0.2) {
+if (!leftPocket && hard.save.hero.x === 339 && Math.abs(hard.save.hero.y - 35) < 0.2) {
   throw new Error("seed 1717971 stayed trapped beside the swamp trees");
 }
 
@@ -107,14 +107,14 @@ for (const row of rows) {
 
 const world = generateWorld(1717971);
 const explored = emptyExplored();
-revealAround(explored, 220, 35);
-const path = planHeroPath(world, explored, 220, 34.99999999999999, 196, 38);
+revealAround(explored, 339, 35);
+const path = planHeroPath(world, explored, 339, 34.99999999999999, 315, 38);
 if (path.length < 1) throw new Error("path from the swamp pocket was empty");
-const occupy = occupyTile(220, 34.99999999999999);
-if (occupy.x !== 220 || occupy.y !== 35) throw new Error(`occupy tile ${occupy.x},${occupy.y}`);
+const occupy = occupyTile(339, 34.99999999999999);
+if (occupy.x !== 339 || occupy.y !== 35) throw new Error(`occupy tile ${occupy.x},${occupy.y}`);
 if (!walkable(world, occupy.x, occupy.y)) throw new Error("occupy tile is blocked");
 
-const blocked = resumeHeroSpot(world, 220.2, 34.2);
+const blocked = resumeHeroSpot(world, 339.2, 34.2);
 if (!canStand(world, blocked.x, blocked.y)) throw new Error("resume left the hero inside a tree");
 
 const travel = makeSim(424242);

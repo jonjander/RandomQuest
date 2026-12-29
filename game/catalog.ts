@@ -226,6 +226,13 @@ export function starterWeapon(classId: string): ItemDef {
   return weapons[index]!;
 }
 
+export function isRangedWeapon(item: { name: string; kind?: string } | null | undefined): boolean {
+  if (!item) return false;
+  if (item.kind && item.kind !== "weapon") return false;
+  const name = item.name.toLowerCase();
+  return name.includes("crossbow") || name.includes("longbow") || name.includes("bow");
+}
+
 export function lootFor(monster: MonsterDef, worldSeed: number, roll: number): ItemDef {
   const catalog = getCatalog();
   const rng = rngFrom(worldSeed, `loot:${monster.id}:${roll}`);

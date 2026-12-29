@@ -6,7 +6,7 @@ import type { BiomeId, ShopKind, TileId } from "./types";
 export const WORLD_LIMIT = 2147483647;
 export const VILLAGE_X = 48;
 export const VILLAGE_Y = 48;
-export const VILLAGE_SPACING = 96;
+export const VILLAGE_SPACING = 168;
 export const TILE = 16;
 export const MAP_SIZE = WORLD_LIMIT;
 

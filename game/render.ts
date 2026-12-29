@@ -1,4 +1,4 @@
-import { getCatalog } from "./catalog";
+import { getCatalog, isRangedWeapon } from "./catalog";
 import { isExplored, type FogMap } from "./fog";
 import { wildNpcs } from "./npcs";
 import { regionByVillageId } from "./regions";
@@ -1362,6 +1362,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
   for (const piece of pieces) piece.draw();
 
   drawHeroFx(ctx, sim, hero.x * TILE - camX, hero.y * TILE - camY);
+  drawRangedShot(ctx, sim, camX, camY);
   for (const foe of combatFoes(sim)) {
     const foeActor = sim.monsters.find((entry) => entry.key === foe.key);
     const drawnFoe = foeActor ? monsterDrawPos(sim, foeActor) : foe;
@@ -1442,6 +1443,35 @@ function drawCombatLifeBars(
     const lift = mobBarLift({ name: def?.name ?? "", elite: def?.elite, magic: def?.magic, poison: def?.poison });
     drawLifeBar(ctx, fx + 8, fy - lift, actor.hp, Math.max(1, def?.hp ?? actor.hp), "foe");
   }
+}
+
+function drawRangedShot(
+  ctx: CanvasRenderingContext2D,
+  sim: Sim,
+  camX: number,
+  camY: number,
+): void {
+  if (!inBattle(sim)) return;
+  const weapon = getCatalog().itemById.get(sim.save.hero.weaponId);
+  if (!isRangedWeapon(weapon)) return;
+  const now = Date.now();
+  if (!sim.fx.some((entry) => entry.kind === "hit" && now - entry.at < 280)) return;
+  const targetKey = sim.targetKey ?? sim.turn?.monsterKey;
+  const actor = sim.monsters.find((entry) => entry.key === targetKey && entry.alive);
+  if (!actor) return;
+  const hero = heroDrawPos(sim);
+  const foe = monsterDrawPos(sim, actor);
+  const x0 = hero.x * TILE - camX + 8;
+  const y0 = hero.y * TILE - camY + 6;
+  const x1 = foe.x * TILE - camX + 8;
+  const y1 = foe.y * TILE - camY + 6;
+  ctx.strokeStyle = "#f0d878";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+  rect(ctx, x1 - 1, y1 - 1, 3, 3, "#f4efe4");
 }
 
 function combatFlash(sim: Sim, who: "hero" | "foe", key?: string): boolean {

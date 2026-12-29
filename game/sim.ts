@@ -1,4 +1,4 @@
-import { getCatalog, lootFor } from "./catalog";
+import { getCatalog, isRangedWeapon, lootFor } from "./catalog";
 import { countExplored, isExplored, packExplored, revealAround, unpackExplored, VISION, type FogMap } from "./fog";
 import {
   activeFetchCache,
@@ -43,6 +43,7 @@ import {
   findNearestWalkable,
   generateWorld,
   occupyTile,
+  onRoad,
   resumeHeroSpot,
   hasTree,
   houseAt,
@@ -152,6 +153,7 @@ export type Sim = {
   lastDx: number;
   lastDy: number;
   course: HeroCourse | null;
+  roadApproach: { x: number; y: number } | null;
   heroFromX: number;
   heroFromY: number;
   drawBlend: number;
@@ -183,6 +185,7 @@ export const WANDER_SPEED = 0.42;
 const ENGAGE_LIMIT = 4;
 const ARRIVE = 0.22;
 const COMBAT_RANGE = 1.12;
+const RANGED_RANGE = 5.6;
 const LOST_SIGHT_LIMIT = 16;
 const STEP_DIRS = [
   [1, 0],
@@ -332,6 +335,7 @@ function refreshMonsters(sim: Sim): void {
 
 function monsterGround(world: WorldMap, x: number, y: number): boolean {
   if (!walkable(world, x, y) || inVillage(world, x, y) || houseAt(world, x, y) || villageDistance(world, x, y) < 28) return false;
+  if (onRoad(x, y)) return false;
   return !wildNpcs(world).some((npc) => Math.abs(npc.x - x) + Math.abs(npc.y - y) <= 2);
 }
 
@@ -444,7 +448,7 @@ function dropEngaged(sim: Sim, key: string): void {
 function pickCombatTarget(sim: Sim): MonsterActor | null {
   const h = hero(sim);
   const engaged = livingEngaged(sim);
-  const nearby = engaged.filter((actor) => inCombatRange(h, actor));
+  const nearby = engaged.filter((actor) => inHeroRange(h, actor));
   const pool = nearby.length > 0 ? nearby : engaged;
   let best: MonsterActor | null = null;
   let bestDist = Infinity;
@@ -501,15 +505,16 @@ function chaseSeenHero(sim: Sim): void {
       continue;
     }
     if (!hidden) {
+      const engaged = inFight(sim) && sim.engagedKeys.includes(actor.key);
       const sees = monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y);
-      if (sees) {
+      if (engaged || sees) {
         actor.chasing = true;
         actor.lostSight = 0;
       } else if (actor.chasing) {
         actor.lostSight += 1;
         if (actor.lostSight > LOST_SIGHT_LIMIT) dropChase(actor);
       }
-      if (actor.chasing && dist(h.x, h.y, actor.x, actor.y) > MONSTER_SIGHT + 8) {
+      if (!engaged && actor.chasing && dist(h.x, h.y, actor.x, actor.y) > MONSTER_SIGHT + 8) {
         dropChase(actor);
       }
       if (actor.chasing) {
@@ -527,7 +532,7 @@ function adjacentThreat(sim: Sim): MonsterActor | null {
   let best: MonsterActor | null = null;
   let bestDist = Infinity;
   for (const actor of sim.monsters) {
-    if (!actor.alive || !inCombatRange(h, actor)) continue;
+    if (!actor.alive || !inHeroRange(h, actor)) continue;
     if (!actor.chasing && !monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y) && dist(actor.x, actor.y, h.x, h.y) > 0.2) continue;
     const gap = dist(actor.x, actor.y, h.x, h.y);
     if (gap >= bestDist) continue;
@@ -551,9 +556,11 @@ function joinFight(sim: Sim, actor: MonsterActor): void {
 function engageAdjacent(sim: Sim): void {
   const h = hero(sim);
   if (villageDistance(sim.world, h.x, h.y) <= 14 || inVillage(sim.world, h.x, h.y)) return;
+  const wildGoal = currentWildGoal(sim);
+  if ((sim.mode === "explore" || sim.mode === "returning") && wildGoal && (onRoad(h.x, h.y) || dist(h.x, h.y, wildGoal.x, wildGoal.y) <= 10)) return;
   if (inFight(sim)) {
     for (const actor of sim.monsters) {
-      if (!actor.alive || sim.engagedKeys.includes(actor.key) || !inCombatRange(h, actor)) continue;
+      if (!actor.alive || sim.engagedKeys.includes(actor.key) || !inHeroRange(h, actor)) continue;
       if (livingEngaged(sim).length >= ENGAGE_LIMIT) break;
       if (!actor.chasing && !monsterSeesHero(sim.world, actor.x, actor.y, h.x, h.y) && dist(actor.x, actor.y, h.x, h.y) > 0.2) continue;
       joinFight(sim, actor);
@@ -615,6 +622,7 @@ export function createSim(save: SaveBlob): Sim {
     lastDx: 0,
     lastDy: 0,
     course: null,
+    roadApproach: null,
     heroFromX: save.hero.x,
     heroFromY: save.hero.y,
     drawBlend: 1,
@@ -902,7 +910,7 @@ function expectedPause(sim: Sim): boolean {
   if (sim.houseTarget && sim.enteredHouse) return true;
   if ((sim.mode === "direct" || sim.mode === "turns") && sim.targetKey) {
     const foe = sim.monsters.find((actor) => actor.key === sim.targetKey);
-    if (foe && adjacent(hero(sim), foe)) return true;
+    if (foe && inHeroRange(hero(sim), foe)) return true;
   }
   return false;
 }
@@ -983,7 +991,85 @@ function courseStillGood(sim: Sim, tx: number, ty: number): boolean {
   if (course.distance <= 0.04) return false;
   if (!canStand(sim.world, course.destX, course.destY) && !walkable(sim.world, course.destX, course.destY)) return false;
   const remain = dist(h.x, h.y, course.destX, course.destY);
-  return remain > 0.04;
+  if (remain <= 0.12) return false;
+  const toward = (course.destX - h.x) * Math.cos(course.heading) + (course.destY - h.y) * Math.sin(course.heading);
+  return toward > 0.02;
+}
+
+function roadApproachTile(sim: Sim, tx: number, ty: number): { x: number; y: number } | null {
+  const h = hero(sim);
+  const origin = heroTile(sim);
+  const heroGap = dist(h.x, h.y, tx, ty);
+  let bestX = 0;
+  let bestY = 0;
+  let bestScore = Infinity;
+  for (let r = 1; r <= 18; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const x = origin.x + dx;
+        const y = origin.y + dy;
+        if (!onRoad(x, y) || !walkable(sim.world, x, y)) continue;
+        const goalGap = dist(x, y, tx, ty);
+        if (goalGap >= heroGap - 0.4) continue;
+        const score = dist(h.x, h.y, x, y) + goalGap * 0.15;
+        if (score < bestScore) {
+          bestScore = score;
+          bestX = x;
+          bestY = y;
+        }
+      }
+    }
+    if (bestScore < Infinity) return { x: bestX, y: bestY };
+  }
+  return null;
+}
+
+function roadAheadTile(sim: Sim, tx: number, ty: number): { x: number; y: number } | null {
+  const h = hero(sim);
+  const origin = heroTile(sim);
+  const heroGap = dist(h.x, h.y, tx, ty);
+  let bestX = 0;
+  let bestY = 0;
+  let bestGap = heroGap;
+  for (let dy = -12; dy <= 12; dy++) {
+    for (let dx = -12; dx <= 12; dx++) {
+      const step = Math.abs(dx) + Math.abs(dy);
+      if (step < 6 || step > 12) continue;
+      const x = origin.x + dx;
+      const y = origin.y + dy;
+      if (!onRoad(x, y) || !walkable(sim.world, x, y)) continue;
+      const goalGap = dist(x, y, tx, ty);
+      if (goalGap < bestGap - 2) {
+        bestGap = goalGap;
+        bestX = x;
+        bestY = y;
+      }
+    }
+  }
+  if (bestGap >= heroGap) return null;
+  return { x: bestX, y: bestY };
+}
+
+function walkWildGoal(sim: Sim, tx: number, ty: number): boolean {
+  const h = hero(sim);
+  const gap = dist(h.x, h.y, tx, ty);
+  if (gap <= 18) {
+    sim.roadApproach = null;
+    return walkTo(sim, tx, ty);
+  }
+  if (onRoad(h.x, h.y)) {
+    sim.roadApproach = null;
+    const ahead = roadAheadTile(sim, tx, ty);
+    if (ahead && walkTo(sim, ahead.x, ahead.y)) return true;
+    return walkTo(sim, tx, ty);
+  }
+  const approach = sim.roadApproach;
+  if (!approach || arrivedAt(h.x, h.y, approach.x, approach.y, 0.8) || dist(approach.x, approach.y, tx, ty) >= gap) {
+    sim.roadApproach = roadApproachTile(sim, tx, ty);
+  }
+  if (sim.roadApproach && walkTo(sim, sim.roadApproach.x, sim.roadApproach.y)) return true;
+  sim.roadApproach = null;
+  return walkTo(sim, tx, ty);
 }
 
 function walkTo(sim: Sim, tx: number, ty: number): boolean {
@@ -1116,8 +1202,13 @@ function adjacent(a: { x: number; y: number }, b: { x: number; y: number }): boo
   return dist(a.x, a.y, b.x, b.y) <= COMBAT_RANGE;
 }
 
-function inCombatRange(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
-  return adjacent(a, b);
+function heroAttackRange(h: Hero): number {
+  const item = getCatalog().itemById.get(h.weaponId);
+  return isRangedWeapon(item) ? RANGED_RANGE : COMBAT_RANGE;
+}
+
+function inHeroRange(h: Hero, foe: { x: number; y: number }): boolean {
+  return dist(h.x, h.y, foe.x, foe.y) <= heroAttackRange(h);
 }
 
 function weaponPower(h: Hero): number {
@@ -1167,6 +1258,8 @@ function beginCombat(sim: Sim, actor: MonsterActor): void {
   sim.targetKey = actor.key;
   sim.engagedKeys = [actor.key];
   sim.mode = mode;
+  actor.chasing = true;
+  actor.lostSight = 0;
   const def = monsterDef(actor);
   const opening = mode === "turns"
     ? `${hero(sim).name} meets ${plainName(def.name)} and settles into a careful fight.`
@@ -1262,6 +1355,9 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   const fallLine = `${plainName(def.name)} falls, and ${h.name} is left standing.`;
   dropEngaged(sim, actor.key);
   dropChase(actor);
+  for (const foe of livingEngaged(sim)) {
+    if (!inHeroRange(h, foe)) dropEngaged(sim, foe.key);
+  }
   const remaining = livingEngaged(sim);
   if (sim.battle) {
     sim.battle = {
@@ -1298,7 +1394,7 @@ function wound(sim: Sim, amount: number): void {
   }
 }
 
-function castOrStrike(sim: Sim, actor: MonsterActor): number {
+function castOrStrike(sim: Sim, actor: MonsterActor): { power: number; magic: boolean } {
   const h = hero(sim);
   const catalog = getCatalog();
   const mage = h.classId === "mage" || h.classId === "cleric" || h.classId === "alchemist";
@@ -1310,7 +1406,10 @@ function castOrStrike(sim: Sim, actor: MonsterActor): number {
       if (sim.mode === "direct" || sim.mode === "turns") noteBattle(sim, sim.mode === "turns" ? "Turn-based battle" : "Battle in the world", spellLine);
       else pushLog(sim, spellLine);
       cue(sim, "spell", "Spell");
-      return spell.power + Math.floor(h.attributes.arcana / 2) + Math.floor(h.attributes.faith / 3);
+      return {
+        power: spell.power + Math.floor(h.attributes.arcana / 2) + Math.floor(h.attributes.faith / 3),
+        magic: true,
+      };
     }
   }
   if (h.classId === "alchemist" || h.classId === "rogue") {
@@ -1326,32 +1425,61 @@ function castOrStrike(sim: Sim, actor: MonsterActor): number {
       cue(sim, "poison", "Poison");
     }
   }
-  return weaponPower(h) + (h.classId === "warrior" ? 2 : 0);
+  return { power: weaponPower(h) + (h.classId === "warrior" ? 2 : 0), magic: false };
+}
+
+function applyHeroBlow(sim: Sim, actor: MonsterActor, power: number, defenseDivisor: number, magic: boolean): void {
+  const h = hero(sim);
+  const def = monsterDef(actor);
+  const turn = sim.turn;
+  const raw = Math.max(1, power - Math.floor(def.defense / defenseDivisor));
+  const dmg = cappedBlow(raw, foeMaxHp(actor));
+  actor.hp -= dmg;
+  if (turn && sim.targetKey === actor.key) {
+    turn.foeHp = actor.hp;
+    turn.heroHp = h.hp;
+  }
+  const gap = dist(h.x, h.y, actor.x, actor.y);
+  const strike = magic
+    ? `${h.name} hits ${plainName(def.name)} with magic.`
+    : isRangedWeapon(getCatalog().itemById.get(h.weaponId))
+      ? gap > COMBAT_RANGE + 0.35
+        ? `${h.name} shoots ${plainName(def.name)} from a distance.`
+        : `${h.name} shoots ${plainName(def.name)}, and the foe reels from the shot.`
+      : sim.mode === "turns"
+        ? `${h.name} attacks ${plainName(def.name)}, pressing the fight.`
+        : `${h.name} strikes ${plainName(def.name)}, and the foe reels from the blow.`;
+  if (turn) turn.lines.push(strike);
+  noteBattle(sim, battleTitle(sim), strike);
+  cue(sim, magic ? "spell" : "hit", magic ? "Spell" : "Hit");
 }
 
 function heroStrike(sim: Sim, actor: MonsterActor, defenseDivisor: number): void {
   const h = hero(sim);
-  const def = monsterDef(actor);
   const turn = sim.turn;
-  const raw = Math.max(1, castOrStrike(sim, actor) - Math.floor(def.defense / defenseDivisor));
-  const dmg = cappedBlow(raw, foeMaxHp(actor));
-  actor.hp -= dmg;
-  if (turn) {
-    turn.foeHp = actor.hp;
-    turn.heroHp = h.hp;
+  const blow = castOrStrike(sim, actor);
+  const splash = blow.magic
+    ? livingEngaged(sim).filter((foe) => foe.alive && inHeroRange(h, foe))
+    : [];
+  const targets = splash.length > 0 ? splash : [actor];
+  if (blow.magic && targets.length > 1) {
+    noteBattle(sim, battleTitle(sim), `${h.name}'s magic bursts across the nearby foes.`);
   }
-  const strike = sim.mode === "turns"
-    ? `${h.name} attacks ${plainName(def.name)}, pressing the fight.`
-    : `${h.name} strikes ${plainName(def.name)}, and the foe reels from the blow.`;
-  if (turn) turn.lines.push(strike);
-  noteBattle(sim, battleTitle(sim), strike);
-  cue(sim, "hit", "Hit");
-  if (actor.hp <= 0) {
+  for (const foe of targets) {
+    if (!foe.alive) continue;
+    applyHeroBlow(sim, foe, blow.power, defenseDivisor, blow.magic);
+  }
+  const fallen = targets.filter((foe) => foe.hp <= 0);
+  if (fallen.length > 0) {
     if (turn) {
-      turn.lines.push(`${plainName(def.name)} is defeated.`);
+      for (const foe of fallen) turn.lines.push(`${plainName(monsterDef(foe).name)} is defeated.`);
       turn.done = true;
     }
-    finishKill(sim, actor);
+    for (const foe of fallen) {
+      if (!foe.alive) continue;
+      finishKill(sim, foe);
+      if (!inFight(sim)) return;
+    }
     return;
   }
   if (turn) {
@@ -1401,6 +1529,19 @@ function foesInReach(sim: Sim): MonsterActor[] {
   return livingEngaged(sim).filter((actor) => adjacent(h, actor));
 }
 
+function foesAnswering(sim: Sim): MonsterActor[] {
+  const close = foesInReach(sim);
+  if (close.length > 0) return close;
+  const h = hero(sim);
+  if (!isRangedWeapon(getCatalog().itemById.get(h.weaponId))) return close;
+  return foesInHeroReach(sim);
+}
+
+function foesInHeroReach(sim: Sim): MonsterActor[] {
+  const h = hero(sim);
+  return livingEngaged(sim).filter((actor) => inHeroRange(h, actor));
+}
+
 function settleFoeBeat(sim: Sim): void {
   const turn = sim.turn;
   if (!turn || !inFight(sim)) return;
@@ -1423,7 +1564,7 @@ function resolveDirect(sim: Sim): void {
   }
   sim.targetKey = actor.key;
   const h = hero(sim);
-  if (!adjacent(h, actor)) {
+  if (!inHeroRange(h, actor)) {
     walkTo(sim, actor.x, actor.y);
     return;
   }
@@ -1439,19 +1580,16 @@ function resolveDirect(sim: Sim): void {
     };
   }
   if (sim.turn.beat === "hero") {
-    const pack = foesInReach(sim);
-    const targets = pack.length > 0 ? pack : [actor];
-    for (const foe of targets) {
-      if (!foe.alive) continue;
-      heroStrike(sim, foe, 3);
-      if (!inFight(sim)) return;
-    }
+    const target = foesInHeroReach(sim).find((foe) => foe.key === actor.key) ?? foesInHeroReach(sim)[0] ?? actor;
+    heroStrike(sim, target, 3);
+    if (!inFight(sim)) return;
     if (sim.turn) sim.turn.beat = "foe";
     return;
   }
-  const foes = foesInReach(sim);
+  const foes = foesAnswering(sim);
   if (foes.length === 0) {
-    walkTo(sim, actor.x, actor.y);
+    if (!isRangedWeapon(getCatalog().itemById.get(h.weaponId))) walkTo(sim, actor.x, actor.y);
+    else settleFoeBeat(sim);
     return;
   }
   const answering = foes[((sim.turn?.round ?? 1) - 1) % foes.length]!;
@@ -1469,20 +1607,25 @@ function resolveTurn(sim: Sim): void {
   }
   sim.targetKey = actor.key;
   if (turn.monsterKey !== actor.key) turn.monsterKey = actor.key;
+  const h = hero(sim);
+  if (!inHeroRange(h, actor)) {
+    walkTo(sim, actor.x, actor.y);
+    return;
+  }
   if (turn.beat === "hero") {
-    const pack = foesInReach(sim);
-    const targets = pack.length > 0 ? pack : [actor];
-    for (const foe of targets) {
-      if (!foe.alive) continue;
-      heroStrike(sim, foe, 4);
-      if (!inFight(sim)) return;
-    }
+    const target = foesInHeroReach(sim).find((foe) => foe.key === actor.key) ?? foesInHeroReach(sim)[0] ?? actor;
+    heroStrike(sim, target, 4);
+    if (!inFight(sim)) return;
     if (sim.turn) sim.turn.beat = "foe";
     return;
   }
-  const foes = foesInReach(sim);
-  const pack = foes.length > 0 ? foes : [actor];
-  const answering = pack[((turn.round ?? 1) - 1) % pack.length]!;
+  const foes = foesAnswering(sim);
+  if (foes.length === 0) {
+    if (!isRangedWeapon(getCatalog().itemById.get(h.weaponId))) walkTo(sim, actor.x, actor.y);
+    else settleFoeBeat(sim);
+    return;
+  }
+  const answering = foes[((turn.round ?? 1) - 1) % foes.length]!;
   foeStrike(sim, answering, 2);
   if (!inFight(sim)) return;
   settleFoeBeat(sim);
@@ -1865,7 +2008,9 @@ function explore(sim: Sim): void {
   const bagFull = h.inventory.length >= ITEM_BAG_LIMIT;
   const needsVillageTurnIn = readyVillageTurnIn(sim.save);
   const wildReady = readyWildTurnIn(sim.save);
-  if (needsHeal || bagFull || needsVillageTurnIn) {
+  const nearbyGoal = currentWildGoal(sim);
+  const finishNearbyGoal = Boolean(nearbyGoal && dist(h.x, h.y, nearbyGoal.x, nearbyGoal.y) <= 14 && h.hp > Math.max(4, Math.floor(h.maxHp * 0.32)));
+  if ((needsHeal && !finishNearbyGoal) || bagFull || needsVillageTurnIn) {
     sim.mode = "returning";
     sim.returnKind = "village";
     sim.returnVillage = nearestFoundVillage(sim);
@@ -1902,10 +2047,10 @@ function explore(sim: Sim): void {
       if (!sim.save.metNpcs.includes(guide.id) && walkTo(sim, guide.x, guide.y)) return;
       const onwardFirst = (sim.save.pathStep ?? 0) >= 1 && (sim.save.questsDone ?? 0) >= 1;
       const wildGoal = currentWildGoal(sim);
-      if (onwardFirst && wildGoal && walkTo(sim, wildGoal.x, wildGoal.y)) return;
+      if (onwardFirst && wildGoal && walkWildGoal(sim, wildGoal.x, wildGoal.y)) return;
       const cache = activeFetchCache(sim.save);
       if (cache && walkTo(sim, cache.x, cache.y)) return;
-      if (wildGoal && walkTo(sim, wildGoal.x, wildGoal.y)) return;
+      if (wildGoal && walkWildGoal(sim, wildGoal.x, wildGoal.y)) return;
       wanderExplore(sim);
       return;
     }
@@ -1922,7 +2067,7 @@ function explore(sim: Sim): void {
   if (!onwardFirst && killTarget !== null) {
     const foe = pickHuntTarget(sim);
     if (foe) {
-      if (adjacent(h, foe)) {
+      if (inHeroRange(h, foe)) {
         beginCombat(sim, foe);
         return;
       }
@@ -1930,12 +2075,12 @@ function explore(sim: Sim): void {
     }
   }
   const wildGoal = currentWildGoal(sim);
-  if (wildGoal && walkTo(sim, wildGoal.x, wildGoal.y)) return;
+  if (wildGoal && walkWildGoal(sim, wildGoal.x, wildGoal.y)) return;
   if (onwardFirst && cache && cacheIsOnward(sim, cache) && stepQuest(sim, cache.x, cache.y)) return;
   if (onwardFirst && killTarget !== null) {
     const foe = pickHuntTarget(sim);
     if (foe) {
-      if (adjacent(h, foe)) {
+      if (inHeroRange(h, foe)) {
         beginCombat(sim, foe);
         return;
       }
