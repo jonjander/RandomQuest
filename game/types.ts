@@ -142,6 +142,7 @@ export type SaveBlob = {
   hero: Hero;
   log: string[];
   explored?: string;
+  clearedAreas?: Array<{ x: number; y: number; until: number }>;
   quests?: Quest[];
   questsDone?: number;
   foundVillages?: Array<{ x: number; y: number }>;

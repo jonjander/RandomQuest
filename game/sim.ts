@@ -45,6 +45,7 @@ import {
   occupyTile,
   onRoad,
   resumeHeroSpot,
+  TILE,
   hasTree,
   houseAt,
   housesOf,
@@ -172,6 +173,9 @@ export type Sim = {
   recoveries: number;
   lastRecoverTick: number;
   holdGoalUntil: number;
+  viewHalfW: number;
+  viewHalfH: number;
+  spawnedOnScreen: number;
 };
 
 export const BAG_CAPACITY = 12;
@@ -187,6 +191,16 @@ const ARRIVE = 0.22;
 const COMBAT_RANGE = 1.12;
 const RANGED_RANGE = 5.6;
 const LOST_SIGHT_LIMIT = 16;
+export const SPAWN_COOLDOWN_MS = 180_000;
+export const CLEAR_RADIUS = 30;
+const VIEW_MARGIN = 2.5;
+const DEFAULT_VIEW_HALF_W = 14;
+const DEFAULT_VIEW_HALF_H = 16;
+const NEARBY_RANGE = 42;
+const MAX_NEARBY_MONSTERS = 8;
+const MAX_LIVING_MONSTERS = 18;
+const SPAWN_BATCH = 2;
+const PACK_SIZE = 3;
 const STEP_DIRS = [
   [1, 0],
   [-1, 0],
@@ -251,6 +265,49 @@ function monsterDef(actor: MonsterActor): MonsterDef {
   return getCatalog().monsterById.get(actor.defId)!;
 }
 
+export function setSimView(sim: Sim, viewW: number, viewH: number): void {
+  const zoom = viewW < 700 ? 2 : 3;
+  sim.viewHalfW = Math.max(4, viewW / zoom / TILE / 2);
+  sim.viewHalfH = Math.max(4, viewH / zoom / TILE / 2);
+}
+
+export function monsterOnScreen(sim: Sim, x: number, y: number, margin = VIEW_MARGIN): boolean {
+  const h = hero(sim);
+  return Math.abs(x - h.x) <= sim.viewHalfW + margin && Math.abs(y - h.y) <= sim.viewHalfH + margin;
+}
+
+function pruneClearedAreas(sim: Sim): void {
+  const now = Date.now();
+  sim.save.clearedAreas = (sim.save.clearedAreas ?? []).filter((zone) => zone.until > now).slice(-40);
+}
+
+function areaCooling(sim: Sim, x: number, y: number): boolean {
+  pruneClearedAreas(sim);
+  return (sim.save.clearedAreas ?? []).some((zone) => Math.hypot(zone.x - x, zone.y - y) <= CLEAR_RADIUS);
+}
+
+function noteClearedArea(sim: Sim, x: number, y: number): void {
+  pruneClearedAreas(sim);
+  const until = Date.now() + SPAWN_COOLDOWN_MS;
+  const areas = sim.save.clearedAreas ?? [];
+  const existing = areas.find((zone) => Math.hypot(zone.x - x, zone.y - y) <= 8);
+  if (existing) {
+    existing.x = x;
+    existing.y = y;
+    existing.until = Math.max(existing.until, until);
+  } else {
+    areas.push({ x, y, until });
+  }
+  sim.save.clearedAreas = areas.slice(-40);
+}
+
+function canPlaceMonster(sim: Sim, x: number, y: number): boolean {
+  if (!monsterGround(sim.world, x, y)) return false;
+  if (monsterOnScreen(sim, x, y)) return false;
+  if (areaCooling(sim, x, y)) return false;
+  return true;
+}
+
 function spawnMonsters(seed: number, world: WorldMap, hx: number, hy: number, startKey = 0, minDist = 6, maxDist = 24, limit = 18, heroLevel = 1): MonsterActor[] {
   const catalog = getCatalog();
   const rng = rngFrom(seed, `spawns:${hx}:${hy}:${startKey}:${minDist}:${maxDist}`);
@@ -302,34 +359,77 @@ function refreshMonsters(sim: Sim): void {
   const h = hero(sim);
   const tile = heroTile(sim);
   const wanted = activeKillTarget(sim.save);
+  pruneClearedAreas(sim);
   sim.monsters = sim.monsters.filter((actor) => {
+    if (!actor.alive && sim.targetKey !== actor.key && !sim.engagedKeys.includes(actor.key)) {
+      const fallenGap = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
+      if (fallenGap > 14) return false;
+    }
     const gap = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
-    if (gap <= 90) return true;
+    if (gap <= 56) return true;
     if (sim.targetKey === actor.key) return true;
     if (sim.engagedKeys.includes(actor.key)) return true;
     if (wanted !== null && monsterDef(actor).id === wanted) return true;
     return false;
   });
   const livingActors = sim.monsters.filter((actor) => actor.alive);
-  const onScreen = livingActors.filter((actor) => Math.abs(actor.x - h.x) <= 8 && Math.abs(actor.y - h.y) <= 6).length;
-  if (livingActors.length >= 22 && onScreen >= 2) return;
-  const close = onScreen < 2;
+  if (livingActors.length >= MAX_LIVING_MONSTERS) return;
+  const nearby = livingActors.filter((actor) => Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y) <= NEARBY_RANGE).length;
+  if (nearby >= MAX_NEARBY_MONSTERS) return;
+  const need = Math.min(SPAWN_BATCH, MAX_NEARBY_MONSTERS - nearby, MAX_LIVING_MONSTERS - livingActors.length);
+  const minOff = Math.ceil(Math.max(sim.viewHalfW, sim.viewHalfH) + VIEW_MARGIN + 1);
   const extra = spawnMonsters(
     sim.save.worldSeed,
     sim.world,
     tile.x,
     tile.y,
     sim.tick * 40 + sim.monsters.length,
-    close ? 5 : 8,
-    close ? 10 : 26,
-    close ? 12 : 8,
+    minOff,
+    minOff + 14,
+    need + 10,
     h.level,
   );
+  extra.sort((left, right) => Number(isExplored(sim.explored, left.x, left.y)) - Number(isExplored(sim.explored, right.x, right.y)));
+  let added = 0;
   for (const actor of extra) {
-    if (close && (Math.abs(actor.x - h.x) > 8 || Math.abs(actor.y - h.y) > 6)) continue;
+    if (!canPlaceMonster(sim, actor.x, actor.y)) continue;
     if (sim.monsters.some((entry) => dist(entry.x, entry.y, actor.x, actor.y) < 0.7)) continue;
+    if (monsterOnScreen(sim, actor.x, actor.y)) {
+      sim.spawnedOnScreen += 1;
+      continue;
+    }
     sim.monsters.push(actor);
-    if (sim.monsters.filter((entry) => entry.alive).length >= 30) break;
+    added += 1;
+    const pack = isExplored(sim.explored, actor.x, actor.y) ? 1 : PACK_SIZE;
+    const offsets = [[2, 0], [-2, 1], [1, 2], [-1, -2], [2, 2], [-2, -1]] as const;
+    for (let n = 1; n < pack; n++) {
+      if (sim.monsters.filter((entry) => entry.alive).length >= MAX_LIVING_MONSTERS) break;
+      let placedPack = false;
+      for (const [dx, dy] of offsets) {
+        const px = actor.x + dx;
+        const py = actor.y + dy;
+        if (!canPlaceMonster(sim, px, py) || !canStand(sim.world, px, py) || hasTree(sim.world, px + 0.5, py + 0.5)) continue;
+        if (monsterOnScreen(sim, px, py)) {
+          sim.spawnedOnScreen += 1;
+          continue;
+        }
+        if (sim.monsters.some((entry) => dist(entry.x, entry.y, px, py) < 0.7)) continue;
+        sim.monsters.push({
+          ...actor,
+          key: `${actor.key}p${n}`,
+          x: px,
+          y: py,
+          prevX: px,
+          prevY: py,
+        });
+        added += 1;
+        placedPack = true;
+        break;
+      }
+      if (!placedPack) break;
+    }
+    if (added >= need + PACK_SIZE) break;
+    if (sim.monsters.filter((entry) => entry.alive).length >= MAX_LIVING_MONSTERS) break;
   }
 }
 
@@ -473,9 +573,22 @@ function leaveFight(sim: Sim): void {
   sim.turn = null;
 }
 
+function packLeaderKey(key: string): string | null {
+  const match = /^(.*)p\d+$/.exec(key);
+  return match ? match[1]! : null;
+}
+
 function wanderIdle(sim: Sim, actor: MonsterActor): void {
   if (inFight(sim) && sim.engagedKeys.includes(actor.key)) return;
-  if (actor.wanderUntil <= sim.tick) {
+  const leaderKey = packLeaderKey(actor.key);
+  const leader = leaderKey ? sim.monsters.find((entry) => entry.key === leaderKey && entry.alive) : null;
+  if (leader && dist(actor.x, actor.y, leader.x, leader.y) > 2.4) {
+    actor.wanderHeading = Math.atan2(leader.y - actor.y, leader.x - actor.x);
+    actor.wanderUntil = sim.tick + 4;
+  } else if (leader) {
+    actor.wanderHeading = leader.wanderHeading;
+    actor.wanderUntil = leader.wanderUntil;
+  } else if (actor.wanderUntil <= sim.tick) {
     const rng = rngFrom(sim.save.worldSeed, `idle:${actor.key}:${sim.tick}`);
     actor.wanderHeading = rng() * Math.PI * 2;
     actor.wanderUntil = sim.tick + 8 + Math.floor(rng() * 10);
@@ -522,7 +635,7 @@ function chaseSeenHero(sim: Sim): void {
         continue;
       }
     }
-    if (inFight(sim)) wanderIdle(sim, actor);
+    wanderIdle(sim, actor);
   }
   keepMonstersWild(sim.world, sim.monsters);
 }
@@ -587,13 +700,44 @@ export function createSim(save: SaveBlob): Sim {
   save.foundVillages ??= [{ x: VILLAGE_X, y: VILLAGE_Y }];
   save.pathStep ??= 0;
   save.metNpcs ??= [];
+  save.clearedAreas = (save.clearedAreas ?? []).filter((zone) => zone.until > Date.now()).slice(-40);
   const monsters: MonsterActor[] = [];
+  const startView: Sim = {
+    save,
+    world,
+    monsters,
+    explored,
+    viewHalfW: DEFAULT_VIEW_HALF_W,
+    viewHalfH: DEFAULT_VIEW_HALF_H,
+  } as Sim;
   for (const actor of [
-    ...spawnMonsters(save.worldSeed, world, tileIndex(save.hero.x), tileIndex(save.hero.y), 0, 6, 14, 10, save.hero.level),
-    ...spawnMonsters(save.worldSeed, world, tileIndex(save.hero.x), tileIndex(save.hero.y), 40, 12, 26, 12, save.hero.level),
+    ...spawnMonsters(save.worldSeed, world, tileIndex(save.hero.x), tileIndex(save.hero.y), 0, 16, 36, 8, save.hero.level),
+    ...spawnMonsters(save.worldSeed, world, tileIndex(save.hero.x), tileIndex(save.hero.y), 40, 24, 48, 8, save.hero.level),
+    ...spawnMonsters(save.worldSeed, world, tileIndex(save.hero.x), tileIndex(save.hero.y), 80, 18, 40, 6, save.hero.level),
   ]) {
     if (monsters.some((entry) => dist(entry.x, entry.y, actor.x, actor.y) < 0.7)) continue;
+    if (monsterOnScreen(startView, actor.x, actor.y)) continue;
+    if ((save.clearedAreas ?? []).some((zone) => Math.hypot(zone.x - actor.x, zone.y - actor.y) <= CLEAR_RADIUS)) continue;
     monsters.push(actor);
+    if (monsters.length >= 10) break;
+  }
+  const packOffsets = [[2, 0], [-2, 1], [1, 2], [-1, -2]] as const;
+  for (const leader of [...monsters]) {
+    if (monsters.length >= MAX_LIVING_MONSTERS) break;
+    if (isExplored(explored, leader.x, leader.y)) continue;
+    for (let n = 1; n < PACK_SIZE; n++) {
+      if (monsters.length >= MAX_LIVING_MONSTERS) break;
+      for (const [dx, dy] of packOffsets) {
+        const px = leader.x + dx;
+        const py = leader.y + dy;
+        if (!monsterGround(world, px, py) || !canStand(world, px, py) || hasTree(world, px + 0.5, py + 0.5)) continue;
+        if (monsterOnScreen(startView, px, py)) continue;
+        if ((save.clearedAreas ?? []).some((zone) => Math.hypot(zone.x - px, zone.y - py) <= CLEAR_RADIUS)) continue;
+        if (monsters.some((entry) => dist(entry.x, entry.y, px, py) < 0.7)) continue;
+        monsters.push({ ...leader, key: `${leader.key}p${n}`, x: px, y: py, prevX: px, prevY: py });
+        break;
+      }
+    }
   }
   keepMonstersWild(world, monsters);
   ensureQuests(save);
@@ -641,6 +785,9 @@ export function createSim(save: SaveBlob): Sim {
     recoveries: 0,
     lastRecoverTick: -1000,
     holdGoalUntil: 0,
+    viewHalfW: DEFAULT_VIEW_HALF_W,
+    viewHalfH: DEFAULT_VIEW_HALF_H,
+    spawnedOnScreen: 0,
   };
 }
 
@@ -1324,7 +1471,9 @@ function finishKill(sim: Sim, actor: MonsterActor): void {
   const def = monsterDef(actor);
   actor.alive = false;
   actor.hp = 0;
-  actor.respawnAt = sim.tick + 180;
+  actor.respawnAt = 0;
+  noteClearedArea(sim, actor.x, actor.y);
+  noteClearedArea(sim, h.x, h.y);
   h.kills += 1;
   grantXp(sim, def.xp);
   const drop = lootFor(def, sim.save.worldSeed, h.kills);
@@ -2139,14 +2288,6 @@ export function stepSim(sim: Sim): void {
   }
   refreshMonsters(sim);
   keepMonstersWild(sim.world, sim.monsters);
-  for (const actor of sim.monsters) {
-    if (!actor.alive && actor.respawnAt > 0 && sim.tick >= actor.respawnAt) {
-      if (!monsterGround(sim.world, actor.x, actor.y)) continue;
-      actor.alive = true;
-      actor.hp = monsterDef(actor).hp;
-      actor.respawnAt = 0;
-    }
-  }
   const h = hero(sim);
   if (h.hp < 1) h.hp = 1;
   if (sim.mode === "direct") resolveDirect(sim);

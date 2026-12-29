@@ -7,7 +7,7 @@ import { ATTRIBUTE_SV, CLASS_SV, DEBUFFS, RACE_SV, catalogItemNames, itemClass, 
 import { countExplored } from "@/game/fog";
 import { drawEmptySlot, drawFullMap, drawItemIcon, drawMenuIcon, drawMinimap, drawWorld, type MapCamera } from "@/game/render";
 import { loadLocalSave, localLeaderboard, writeLocalSave, type LeaderRow } from "@/game/save";
-import { BAG_CAPACITY, GOLD_SLOT_ID, createSim, modeLabel, placeLabel, stepSim, type ShopVisit, type Sim } from "@/game/sim";
+import { BAG_CAPACITY, GOLD_SLOT_ID, createSim, modeLabel, placeLabel, setSimView, stepSim, type ShopVisit, type Sim } from "@/game/sim";
 import { shopPrice } from "@/game/shops";
 import { isInsideHouse } from "@/game/world";
 import { ATTRIBUTE_IDS, type Attributes, type ClassId, type ItemDef, type RaceId, type SaveBlob, type ShopKind } from "@/game/types";
@@ -517,6 +517,8 @@ function Watch({ save, onRestore }: { save: SaveBlob; onRestore: (save: SaveBlob
   useEffect(() => {
     const latest = loadLocalSave() ?? save;
     const sim = createSim(structuredClone(latest));
+    const canvas = canvasRef.current;
+    if (canvas) setSimView(sim, canvas.width, canvas.height);
     simRef.current = sim;
     writeLocalSave(sim.save);
     let frames = 0;
@@ -586,6 +588,7 @@ function Watch({ save, onRestore }: { save: SaveBlob; onRestore: (save: SaveBlob
         canvas.width = width;
         canvas.height = height;
       }
+      if (simRef.current) setSimView(simRef.current, canvas.width, canvas.height);
     };
     resize();
     window.addEventListener("resize", resize);
@@ -676,7 +679,7 @@ function Watch({ save, onRestore }: { save: SaveBlob; onRestore: (save: SaveBlob
   const panelLabel = PANELS.find((entry) => entry.id === panel)?.label ?? "";
 
   return (
-    <main className={`game${lowPower ? " low-power" : ""}`} data-low-power={lowPower ? "yes" : "no"} data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-hero-level={hud.level} data-hero-hp={hud.hp} data-hero-max-hp={hud.maxHp} data-fx-level={simRef.current?.fx.some((entry) => entry.kind === "level" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal={simRef.current?.fx.some((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal-label={simRef.current?.fx.filter((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400).at(-1)?.label ?? ""} data-mode={mode} data-engaged={engaged} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0}>
+    <main className={`game${lowPower ? " low-power" : ""}`} data-low-power={lowPower ? "yes" : "no"} data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-hero-level={hud.level} data-hero-hp={hud.hp} data-hero-max-hp={hud.maxHp} data-fx-level={simRef.current?.fx.some((entry) => entry.kind === "level" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal={simRef.current?.fx.some((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal-label={simRef.current?.fx.filter((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400).at(-1)?.label ?? ""} data-mode={mode} data-engaged={engaged} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0} data-hero-kills={hud.kills} data-living-mobs={simRef.current?.monsters.filter((actor) => actor.alive).length ?? 0} data-onscreen-mobs={simRef.current ? simRef.current.monsters.filter((actor) => actor.alive && Math.abs(actor.x - hud.x) <= (simRef.current?.viewHalfW ?? 14) + 2.5 && Math.abs(actor.y - hud.y) <= (simRef.current?.viewHalfH ?? 16) + 2.5).length : 0} data-spawn-on-screen={simRef.current?.spawnedOnScreen ?? 0}>
       <div className="stage-full" ref={stageRef}>
         <canvas ref={canvasRef} className="world-canvas" width={1280} height={800} aria-label="World map" />
       </div>
