@@ -86,7 +86,7 @@ for (const view of VIEWS) {
         maxAfterKill = nearbyAtKill;
         freshNearKill = 0;
       }
-      if (killTick > 0 && sim.tick <= killTick + 80) {
+      if (killTick > 0 && sim.tick > killTick && sim.tick <= killTick + 80) {
         const nearbyActors = living(sim).filter((actor) => Math.hypot(actor.x - killX, actor.y - killY) <= 28);
         maxAfterKill = Math.max(maxAfterKill, nearbyActors.length);
         const fresh = nearbyActors.filter((actor) => !beforeAlive.has(actor.key)).length;
