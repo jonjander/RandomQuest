@@ -193,7 +193,7 @@ export const FLEE_SPEED = 1.42;
 export const CHASE_SPEED = 1.28;
 const HP_TRAIL = 36;
 const FAST_DROP_SHARE = 0.35;
-const STASH_PICKUP = 1.15;
+const STASH_PICKUP = 1.85;
 const STASH_DANGER_RANGE = 11;
 export const WANDER_SPEED = 0.42;
 const ENGAGE_LIMIT = 4;
@@ -340,11 +340,61 @@ function villageByCoord(x: number, y: number): Village {
 function canSafelyRecoverStash(sim: Sim, stash: DeathStash): boolean {
   const h = hero(sim);
   if (h.hp <= Math.max(4, Math.floor(h.maxHp * 0.45))) return false;
+  if (stashTooDangerous(sim, stash)) return false;
   const gap = dist(h.x, h.y, stash.x, stash.y);
-  if (gap <= 24) return !stashTooDangerous(sim, stash);
+  if (gap <= 56) return true;
   if (h.weaponId <= 0 || h.inventory.length === 0) return false;
   if (h.level + 1 < regionMobFloor(stash.x, stash.y)) return false;
   return true;
+}
+
+function needsRecoveryHeal(sim: Sim): boolean {
+  const h = hero(sim);
+  return h.hp <= Math.max(4, Math.floor(h.maxHp * 0.45)) || (h.poisoned > 0 && h.hp < h.maxHp * 0.55);
+}
+
+function preyTooStrong(sim: Sim, actor: MonsterActor): boolean {
+  const def = monsterDef(actor);
+  const level = hero(sim).level;
+  if (def.level > level + 2) return true;
+  if (def.elite && def.level > level) return true;
+  return false;
+}
+
+function pickEasierPrey(sim: Sim, dest: Village): MonsterActor | null {
+  const h = hero(sim);
+  let best: MonsterActor | null = null;
+  let bestScore = -Infinity;
+  for (const actor of sim.monsters) {
+    if (!actor.alive) continue;
+    if (regionIndexAt(actor.x, actor.y) !== regionIndexAt(dest.x, dest.y)) continue;
+    if (preyTooStrong(sim, actor)) continue;
+    const gap = dist(h.x, h.y, actor.x, actor.y);
+    if (gap > 70) continue;
+    const def = monsterDef(actor);
+    const score = -gap - def.level * 3 - (def.elite ? 12 : 0);
+    if (score > bestScore) {
+      best = actor;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function stashNeedingPortal(sim: Sim): DeathStash | null {
+  let best: DeathStash | null = null;
+  let bestDanger = -1;
+  for (const stash of stashList(sim)) {
+    if (canSafelyRecoverStash(sim, stash)) continue;
+    const city = nearestVillage(sim.world, stash.x, stash.y);
+    if (!easierHuntCity(city)) continue;
+    const danger = cityDanger(city);
+    if (danger > bestDanger) {
+      best = stash;
+      bestDanger = danger;
+    }
+  }
+  return best;
 }
 
 function nearestStash(sim: Sim): DeathStash | null {
@@ -655,13 +705,27 @@ function huntEasierPrey(sim: Sim, dest: Village): void {
     noteHp(sim);
     if (maybeDie(sim)) return;
   }
+  if (needsRecoveryHeal(sim)) {
+    sim.mode = "returning";
+    sim.returnKind = "village";
+    sim.returnVillage = { x: dest.x, y: dest.y };
+    if (!walkTo(sim, dest.x, dest.y)) {
+      const alt = findNearestWalkable(sim.world, dest.x, dest.y);
+      if (!walkTo(sim, alt.x, alt.y)) unstickToward(sim, dest.x, dest.y);
+    }
+    return;
+  }
   const nearby = adjacentThreat(sim);
   if (nearby && villageDistance(sim.world, h.x, h.y) > 14) {
+    if (preyTooStrong(sim, nearby)) {
+      beginFlee(sim, `${h.name} leaves a stronger foe and keeps hunting easier prey.`);
+      return;
+    }
     beginCombat(sim, nearby);
     return;
   }
-  const hunt = pickHuntTarget(sim) ?? foeWithin(sim, 36);
-  if (hunt && regionIndexAt(hunt.x, hunt.y) === regionIndexAt(dest.x, dest.y)) {
+  const hunt = pickEasierPrey(sim, dest);
+  if (hunt) {
     if (inHeroRange(h, hunt)) {
       beginCombat(sim, hunt);
       return;
@@ -669,30 +733,35 @@ function huntEasierPrey(sim: Sim, dest: Village): void {
     if (walkTo(sim, hunt.x, hunt.y)) return;
   }
   const homeGap = dist(h.x, h.y, dest.x, dest.y);
-  if (homeGap <= 18) {
+  const huntSpot = (angle: number) => wildernessSpot(sim.world, dest.x + Math.cos(angle) * 36, dest.y + Math.sin(angle) * 36);
+  if (homeGap <= 30 || villageDistance(sim.world, h.x, h.y) < 28) {
     sim.leavingVillage = true;
-    const outward = findNearestWalkable(sim.world, dest.x + 24, dest.y + 10);
+    const outward = huntSpot((sim.tick % 8) * (Math.PI / 4));
     if (walkTo(sim, outward.x, outward.y)) return;
+    unstickToward(sim, outward.x, outward.y);
+    return;
   }
-  if (homeGap > 46) {
-    sim.wanderGoal = findNearestWalkable(sim.world, dest.x + 26, dest.y + 8);
+  if (homeGap > 52) {
+    sim.wanderGoal = huntSpot(0.4);
     if (!walkTo(sim, sim.wanderGoal.x, sim.wanderGoal.y)) unstickToward(sim, dest.x, dest.y);
     return;
   }
-  if (sim.wanderGoal && (regionIndexAt(sim.wanderGoal.x, sim.wanderGoal.y) !== regionIndexAt(dest.x, dest.y) || dist(sim.wanderGoal.x, sim.wanderGoal.y, dest.x, dest.y) > 46)) {
+  if (sim.wanderGoal && (regionIndexAt(sim.wanderGoal.x, sim.wanderGoal.y) !== regionIndexAt(dest.x, dest.y) || dist(sim.wanderGoal.x, sim.wanderGoal.y, dest.x, dest.y) > 52)) {
     sim.wanderGoal = null;
   }
-  wanderExplore(sim);
-  if (sim.wanderGoal && (regionIndexAt(sim.wanderGoal.x, sim.wanderGoal.y) !== regionIndexAt(dest.x, dest.y) || dist(sim.wanderGoal.x, sim.wanderGoal.y, dest.x, dest.y) > 46)) {
-    sim.wanderGoal = findNearestWalkable(sim.world, dest.x + 28, dest.y - 6);
-    walkTo(sim, sim.wanderGoal.x, sim.wanderGoal.y);
+  if (!sim.wanderGoal || (sim.trail.length >= 10 && recentUnique(sim, 10) < 4)) {
+    sim.wanderGoal = huntSpot((sim.tick % 8) * (Math.PI / 4) + 0.7);
   }
+  if (sim.wanderGoal && walkTo(sim, sim.wanderGoal.x, sim.wanderGoal.y)) return;
+  wanderExplore(sim);
 }
 
 function continuePortalRecovery(sim: Sim): boolean {
   const rec = sim.save.portalRecovery;
-  const stash = nearestStash(sim);
   if (!rec) return false;
+  const stash = stashList(sim).find((entry) => dist(entry.x, entry.y, rec.stashX, rec.stashY) <= 1.2)
+    ?? stashNeedingPortal(sim)
+    ?? nearestStash(sim);
   if (!stash) {
     clearPortalRecovery(sim);
     return false;
@@ -705,9 +774,25 @@ function continuePortalRecovery(sim: Sim): boolean {
   const destName = regionAt(dest.x, dest.y).villageName;
   const originName = regionAt(origin.x, origin.y).villageName;
 
+  if (rec.phase === "hunt" && needsRecoveryHeal(sim)) {
+    if (villageAt(sim.world, h.x, h.y)?.x === dest.x && villageAt(sim.world, h.x, h.y)?.y === dest.y) {
+      sim.mode = "village";
+      return true;
+    }
+    sim.mode = "returning";
+    sim.returnKind = "village";
+    sim.returnVillage = { x: dest.x, y: dest.y };
+    if (!walkTo(sim, dest.x, dest.y)) {
+      const alt = findNearestWalkable(sim.world, dest.x, dest.y);
+      if (!walkTo(sim, alt.x, alt.y)) unstickToward(sim, dest.x, dest.y);
+    }
+    return true;
+  }
+
   const hunted = (h.kills - (rec.huntFromKills ?? h.kills)) >= 3;
   const healthy = h.hp > Math.max(4, Math.floor(h.maxHp * 0.45));
-  if (rec.phase === "hunt" && (canSafelyRecoverStash(sim, stash) || (healthy && hunted))) {
+  const armed = h.weaponId > 0;
+  if (rec.phase === "hunt" && (canSafelyRecoverStash(sim, stash) || (healthy && hunted && armed) || (healthy && hunted && h.gold <= 0 && !armed))) {
     rec.phase = "return";
     const line = `${h.name} is strong enough to reclaim the fallen belongings and seeks the portal back to ${originName}.`;
     if (sim.save.log[0] !== line) pushLog(sim, line);
@@ -768,9 +853,15 @@ function continuePortalRecovery(sim: Sim): boolean {
 
 function maybeStartPortalRecovery(sim: Sim): boolean {
   if (sim.save.portalRecovery) return continuePortalRecovery(sim);
-  const stash = nearestStash(sim);
+  const nearest = nearestStash(sim);
+  if (!nearest) return false;
+  if (dist(hero(sim).x, hero(sim).y, nearest.x, nearest.y) <= 4) return false;
+  if (canSafelyRecoverStash(sim, nearest)) return false;
+  if ((sim.save.log[0] ?? "").includes("steps through the portal back") && dist(hero(sim).x, hero(sim).y, nearest.x, nearest.y) <= 40) {
+    return false;
+  }
+  const stash = stashNeedingPortal(sim);
   if (!stash) return false;
-  if (canSafelyRecoverStash(sim, stash)) return false;
   const stashCity = nearestVillage(sim.world, stash.x, stash.y);
   const easier = easierHuntCity(stashCity);
   if (!easier) return false;
@@ -907,7 +998,7 @@ function refreshMonsters(sim: Sim): void {
     if (gap <= 56) return true;
     if (sim.targetKey === actor.key) return true;
     if (sim.engagedKeys.includes(actor.key)) return true;
-    if (wanted !== null && monsterDef(actor).id === wanted) return true;
+    if (wanted !== null && monsterDef(actor).id === wanted && !sim.save.portalRecovery) return true;
     return false;
   });
   const livingActors = sim.monsters.filter((actor) => actor.alive);
@@ -1934,7 +2025,7 @@ function canTakeLoot(h: Hero, itemId: number): boolean {
 
 function canHoldStashItem(h: Hero, itemId: number): boolean {
   if (h.inventory.some((entry) => entry.itemId === itemId)) return true;
-  return h.inventory.length < ITEM_BAG_LIMIT;
+  return h.inventory.length < ITEM_BAG_LIMIT + 4;
 }
 
 function addItem(h: Hero, itemId: number, qty = 1): void {
@@ -2423,6 +2514,8 @@ function villageTurn(sim: Sim): void {
     return;
   }
   if (recovery?.phase === "hunt") {
+    equipFromBag(h);
+    if ((h.weaponId <= 0 || h.inventory.length >= ITEM_BAG_LIMIT) && beginShopVisit(sim)) return;
     sim.mode = "explore";
     sim.leavingVillage = true;
     return;

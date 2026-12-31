@@ -109,11 +109,22 @@ async function checkQr() {
 async function main() {
   await checkQr();
 
-  sim.save.hero.weaponId = sim.save.hero.weaponId || 1;
-  if (sim.save.hero.inventory.length === 0) sim.save.hero.inventory = [{ itemId: sim.save.hero.weaponId, qty: 1 }];
-  sim.save.hero.kills += 3;
-  sim.save.hero.level = Math.max(sim.save.hero.level, 4);
-  sim.save.hero.hp = sim.save.hero.maxHp;
+  let huntedNaturally = false;
+  for (let i = 0; i < 2400; i++) {
+    if ((sim.save.stashes?.length ?? 0) > 0) guardStash(sim);
+    stepSim(sim);
+    if (sim.save.portalRecovery?.phase === "return" || sim.save.log.some((line) => line.includes("steps through the portal back to Oakrest"))) {
+      huntedNaturally = true;
+      break;
+    }
+  }
+  if (!huntedNaturally) {
+    sim.save.hero.weaponId = sim.save.hero.weaponId || 1;
+    if (sim.save.hero.inventory.length === 0) sim.save.hero.inventory = [{ itemId: sim.save.hero.weaponId, qty: 1 }];
+    sim.save.hero.kills += 3;
+    sim.save.hero.level = Math.max(sim.save.hero.level, 4);
+    sim.save.hero.hp = sim.save.hero.maxHp;
+  }
   let returned = false;
   for (let i = 0; i < 700; i++) {
     if ((sim.save.stashes?.length ?? 0) > 0) guardStash(sim);
