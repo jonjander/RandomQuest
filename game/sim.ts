@@ -301,6 +301,21 @@ function monsterTooStrongForHero(sim: Sim, actor: MonsterActor): boolean {
   return def.level >= level + 2;
 }
 
+function heroCanFaceStash(sim: Sim, stash: DeathStash): boolean {
+  const h = hero(sim);
+  if (h.weaponId <= 0 || h.inventory.length === 0) return false;
+  if (h.level < regionMobFloor(stash.x, stash.y)) return false;
+  const nearby = monstersNear(sim, stash.x, stash.y, STASH_DANGER_RANGE);
+  if (nearby.some((actor) => monsterTooStrongForHero(sim, actor))) return false;
+  return true;
+}
+
+function recoveringFacedStash(sim: Sim): boolean {
+  if (sim.save.portalRecovery) return false;
+  const stash = nearestStash(sim);
+  return Boolean(stash && heroCanFaceStash(sim, stash));
+}
+
 function heroStrongEnoughForStash(sim: Sim, stash: DeathStash, nearby: MonsterActor[]): boolean {
   const h = hero(sim);
   if (h.hp < h.maxHp * 0.42) return false;
@@ -548,7 +563,7 @@ function tryPickupStash(sim: Sim): boolean {
   for (let i = stashes.length - 1; i >= 0; i--) {
     const stash = stashes[i]!;
     if (dist(h.x, h.y, stash.x, stash.y) > STASH_PICKUP) continue;
-    if (stashTooDangerous(sim, stash)) continue;
+    if (stashTooDangerous(sim, stash) && !heroCanFaceStash(sim, stash)) continue;
     h.gold += stash.gold;
     stash.gold = 0;
     const leftover: InventorySlot[] = [];
@@ -753,9 +768,11 @@ function huntEasierPrey(sim: Sim, dest: Village): void {
   const huntSpot = (angle: number) => wildernessSpot(sim.world, dest.x + Math.cos(angle) * 36, dest.y + Math.sin(angle) * 36);
   if (homeGap <= 30 || villageDistance(sim.world, h.x, h.y) < 28) {
     sim.leavingVillage = true;
-    const outward = huntSpot((sim.tick % 8) * (Math.PI / 4));
-    if (walkTo(sim, outward.x, outward.y)) return;
-    unstickToward(sim, outward.x, outward.y);
+    if (!sim.wanderGoal || dist(h.x, h.y, sim.wanderGoal.x, sim.wanderGoal.y) < 3 || (sim.trail.length >= 10 && recentUnique(sim, 10) < 4)) {
+      sim.wanderGoal = huntSpot((sim.tick % 8) * (Math.PI / 4) + sim.tick * 0.01);
+    }
+    if (walkTo(sim, sim.wanderGoal.x, sim.wanderGoal.y)) return;
+    unstickToward(sim, sim.wanderGoal.x, sim.wanderGoal.y);
     return;
   }
   if (homeGap > 52) {
@@ -806,7 +823,7 @@ function continuePortalRecovery(sim: Sim): boolean {
     return true;
   }
 
-  if (rec.phase === "hunt" && canSafelyRecoverStash(sim, stash) && !stashTooDangerous(sim, stash)) {
+  if (rec.phase === "hunt" && heroCanFaceStash(sim, stash) && canSafelyRecoverStash(sim, stash) && !stashTooDangerous(sim, stash)) {
     rec.phase = "return";
     const line = `${h.name} is strong enough to reclaim the fallen belongings and seeks the portal back to ${originName}.`;
     if (sim.save.log[0] !== line) pushLog(sim, line);
@@ -871,6 +888,7 @@ function maybeStartPortalRecovery(sim: Sim): boolean {
   if (!nearest) return false;
   if (dist(hero(sim).x, hero(sim).y, nearest.x, nearest.y) <= 4) return false;
   if (canSafelyRecoverStash(sim, nearest)) return false;
+  if (heroCanFaceStash(sim, nearest)) return false;
   if ((sim.save.log[0] ?? "").includes("steps through the portal back") && dist(hero(sim).x, hero(sim).y, nearest.x, nearest.y) <= 40) {
     return false;
   }
@@ -888,6 +906,26 @@ function maybeFetchStash(sim: Sim): boolean {
   const stash = nearestStash(sim);
   if (!stash) return false;
   if (sim.save.portalRecovery) return false;
+  if (heroCanFaceStash(sim, stash) && hero(sim).hp <= Math.max(4, Math.floor(hero(sim).maxHp * 0.45)) && dist(hero(sim).x, hero(sim).y, stash.x, stash.y) > 12) {
+    const city = nearestVillage(sim.world, hero(sim).x, hero(sim).y);
+    sim.mode = "returning";
+    sim.returnKind = "village";
+    sim.returnVillage = { x: city.x, y: city.y };
+    return true;
+  }
+  if (heroCanFaceStash(sim, stash)) {
+    const h = hero(sim);
+    if (dist(h.x, h.y, stash.x, stash.y) <= STASH_PICKUP) {
+      tryPickupStash(sim);
+      return true;
+    }
+    sim.mode = "returning";
+    sim.returnKind = "stash";
+    sim.returnVillage = { x: stash.x, y: stash.y };
+    const line = `${h.name} heads back for the fallen belongings.`;
+    if (sim.save.log[0] !== line) pushLog(sim, line);
+    return true;
+  }
   if (!canSafelyRecoverStash(sim, stash)) return false;
   if (hero(sim).hp <= Math.max(4, Math.floor(hero(sim).maxHp * 0.45))) return false;
   if (stashTooDangerous(sim, stash)) return false;
@@ -1312,6 +1350,7 @@ function joinFight(sim: Sim, actor: MonsterActor): void {
 
 function engageAdjacent(sim: Sim): void {
   const h = hero(sim);
+  if (recoveringFacedStash(sim)) return;
   if (villageDistance(sim.world, h.x, h.y) <= 14 || inVillage(sim.world, h.x, h.y)) return;
   const wildGoal = currentWildGoal(sim);
   if ((sim.mode === "explore" || sim.mode === "returning") && wildGoal && (onRoad(h.x, h.y) || dist(h.x, h.y, wildGoal.x, wildGoal.y) <= 10)) return;
@@ -2203,11 +2242,11 @@ function wound(sim: Sim, amount: number): void {
   h.hp = h.hp - Math.max(1, amount);
   noteHp(sim);
   if (maybeDie(sim)) return;
-  if (lifeFallingFast(sim)) {
+  if (lifeFallingFast(sim) && !recoveringFacedStash(sim)) {
     beginFlee(sim, `${h.name} sees life falling too fast and flees.`);
     return;
   }
-  if (h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
+  if (h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32)) && !recoveringFacedStash(sim)) {
     sim.mode = "returning";
     sim.returnVillage = nearestFoundVillage(sim);
     sim.returnKind = "village";
@@ -2336,13 +2375,13 @@ function foeStrike(sim: Sim, actor: MonsterActor, magicBonus: number): void {
     turn.foeHp = actor.hp;
   }
   if (sim.mode !== "direct" && sim.mode !== "turns") return;
-  if (lifeFallingFast(sim)) {
+  if (lifeFallingFast(sim) && !recoveringFacedStash(sim)) {
     const flee = `${h.name} breaks off and flees.`;
     noteBattle(sim, battleTitle(sim), flee);
     beginFlee(sim, flee);
     return;
   }
-  if (sim.mode === "turns" && h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32))) {
+  if (sim.mode === "turns" && h.hp <= Math.max(4, Math.floor(h.maxHp * 0.32)) && !recoveringFacedStash(sim)) {
     const flee = `${h.name} breaks off and flees toward the village.`;
     cue(sim, "retreat");
     noteBattle(sim, "Turn-based battle", flee);
@@ -2967,9 +3006,17 @@ function returning(sim: Sim): void {
       sim.returnKind = "village";
       return;
     }
-    if ((stashTooDangerous(sim, stash) || !canSafelyRecoverStash(sim, stash)) && dist(h.x, h.y, stash.x, stash.y) > 4) {
+    drinkIfNeeded(sim);
+    if (!heroCanFaceStash(sim, stash) && (stashTooDangerous(sim, stash) || !canSafelyRecoverStash(sim, stash)) && dist(h.x, h.y, stash.x, stash.y) > 4) {
       sim.mode = "explore";
       sim.returnKind = "village";
+      return;
+    }
+    if (heroCanFaceStash(sim, stash) && h.hp <= Math.max(4, Math.floor(h.maxHp * 0.45)) && dist(h.x, h.y, stash.x, stash.y) > 12) {
+      const city = nearestVillage(sim.world, h.x, h.y);
+      sim.mode = "returning";
+      sim.returnKind = "village";
+      sim.returnVillage = { x: city.x, y: city.y };
       return;
     }
     if ((h.weaponId <= 0 || h.inventory.length === 0) && monstersNear(sim, h.x, h.y, 8).length > 0 && dist(h.x, h.y, stash.x, stash.y) > 3) {
@@ -3034,8 +3081,17 @@ export function stepSim(sim: Sim): void {
     sim.drawBlend = 1;
     return;
   }
-  if (sim.mode !== "village" && sim.mode !== "shop" && sim.mode !== "fleeing" && lifeFallingFast(sim)) {
+  if (sim.mode !== "village" && sim.mode !== "shop" && sim.mode !== "fleeing" && lifeFallingFast(sim) && !recoveringFacedStash(sim)) {
     beginFlee(sim, `${h.name} sees life falling too fast and flees.`);
+  }
+  if (recoveringFacedStash(sim) && inFight(sim)) {
+    const stash = nearestStash(sim);
+    leaveFight(sim);
+    if (stash) {
+      sim.mode = "returning";
+      sim.returnKind = "stash";
+      sim.returnVillage = { x: stash.x, y: stash.y };
+    }
   }
   if (sim.mode === "direct") resolveDirect(sim);
   else if (sim.mode === "turns") resolveTurn(sim);

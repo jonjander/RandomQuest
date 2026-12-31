@@ -102,13 +102,13 @@ if (safePortal) throw new Error("hero portaled away from a stash that could be r
 
 const sim = make(77);
 leaveVillage(sim);
-sim.save.hero.x = 190;
-sim.save.hero.y = 70;
+sim.save.hero.x = 198;
+sim.save.hero.y = 78;
 sim.save.hero.level = 3;
 sim.save.hero.hp = -1;
 stepSim(sim);
 if ((sim.save.stashes?.length ?? 0) < 1) throw new Error("dangerous death left no stash");
-const origin = nearestVillage(sim.world, 190, 70);
+const origin = nearestVillage(sim.world, 198, 78);
 if (regionAt(origin.x, origin.y).villageName !== "Oakrest") {
   throw new Error(`expected Oakrest wake, got ${regionAt(sim.save.hero.x, sim.save.hero.y).villageName}`);
 }
@@ -188,8 +188,7 @@ async function main() {
   const stash = sim.save.stashes?.[0];
   if (!stash) throw new Error("stash vanished before recovery");
   let recovered = false;
-  for (let i = 0; i < 1200; i++) {
-    sim.save.hero.hp = Math.max(sim.save.hero.hp, Math.ceil(sim.save.hero.maxHp * 0.7));
+  for (let i = 0; i < 2400; i++) {
     stepGuarded(sim, threatId);
     if ((sim.save.stashes?.length ?? 0) === 0) {
       recovered = true;
