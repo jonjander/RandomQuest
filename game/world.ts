@@ -106,6 +106,10 @@ export function villageAt(world: WorldMap, x: number, y: number): Village | null
   return null;
 }
 
+export function portalOf(village: Village): { x: number; y: number } {
+  return { x: village.x, y: village.y + 1 };
+}
+
 export function nearestVillage(world: WorldMap, x: number, y: number): Village {
   void world;
   const tx = tileIndex(x);

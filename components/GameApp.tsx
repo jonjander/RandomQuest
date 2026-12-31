@@ -7,7 +7,7 @@ import { ATTRIBUTE_SV, CLASS_SV, DEBUFFS, RACE_SV, catalogItemNames, itemClass, 
 import { countExplored } from "@/game/fog";
 import { drawEmptySlot, drawFullMap, drawItemIcon, drawMenuIcon, drawMinimap, drawWorld, type MapCamera } from "@/game/render";
 import { loadLocalSave, localLeaderboard, writeLocalSave, type LeaderRow } from "@/game/save";
-import { BAG_CAPACITY, GOLD_SLOT_ID, createSim, modeLabel, placeLabel, setSimView, stepSim, type ShopVisit, type Sim } from "@/game/sim";
+import { BAG_CAPACITY, GOLD_SLOT_ID, createSim, modeLabel, placeLabel, recoveryLabel, setSimView, stepSim, type ShopVisit, type Sim } from "@/game/sim";
 import { shopPrice } from "@/game/shops";
 import { isInsideHouse } from "@/game/world";
 import { ATTRIBUTE_IDS, type Attributes, type ClassId, type ItemDef, type RaceId, type SaveBlob, type ShopKind } from "@/game/types";
@@ -489,7 +489,7 @@ function Watch({ save, onRestore }: { save: SaveBlob; onRestore: (save: SaveBlob
     const current = simRef.current;
     if (!current) return;
     setHud({ ...current.save.hero, inventory: [...current.save.hero.inventory], attributes: { ...current.save.hero.attributes } });
-    setMode(modeLabel(current.mode));
+    setMode(recoveryLabel(current) ?? modeLabel(current.mode));
     setEngaged(current.engagedKeys.filter((key) => current.monsters.some((actor) => actor.key === key && actor.alive)).length);
     setPlace(placeLabel(current));
     setInside(isInsideHouse(current.world, current.save.hero.x, current.save.hero.y));
@@ -555,13 +555,13 @@ function Watch({ save, onRestore }: { save: SaveBlob; onRestore: (save: SaveBlob
       persist();
       if (lowPowerRef.current) {
         setHud({ ...current.save.hero, inventory: [...current.save.hero.inventory], attributes: { ...current.save.hero.attributes } });
-        setMode(modeLabel(current.mode));
+        setMode(recoveryLabel(current) ?? modeLabel(current.mode));
         setPlace(placeLabel(current));
         setLog([...current.save.log]);
         return;
       }
       setHud({ ...current.save.hero, inventory: [...current.save.hero.inventory], attributes: { ...current.save.hero.attributes } });
-      setMode(modeLabel(current.mode));
+      setMode(recoveryLabel(current) ?? modeLabel(current.mode));
       setEngaged(current.engagedKeys.filter((key) => current.monsters.some((actor) => actor.key === key && actor.alive)).length);
       setPlace(placeLabel(current));
       setInside(isInsideHouse(current.world, current.save.hero.x, current.save.hero.y));
@@ -694,7 +694,7 @@ function Watch({ save, onRestore }: { save: SaveBlob; onRestore: (save: SaveBlob
   const panelLabel = PANELS.find((entry) => entry.id === panel)?.label ?? "";
 
   return (
-    <main className={`game${lowPower ? " low-power" : ""}`} data-low-power={lowPower ? "yes" : "no"} data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-hero-level={hud.level} data-hero-hp={hud.hp} data-hero-max-hp={hud.maxHp} data-fx-level={simRef.current?.fx.some((entry) => entry.kind === "level" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal={simRef.current?.fx.some((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal-label={simRef.current?.fx.filter((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400).at(-1)?.label ?? ""} data-mode={mode} data-engaged={engaged} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0} data-hero-kills={hud.kills} data-living-mobs={simRef.current?.monsters.filter((actor) => actor.alive).length ?? 0} data-onscreen-mobs={simRef.current ? simRef.current.monsters.filter((actor) => actor.alive && Math.abs(actor.x - hud.x) <= (simRef.current?.viewHalfW ?? 14) + 2.5 && Math.abs(actor.y - hud.y) <= (simRef.current?.viewHalfH ?? 16) + 2.5).length : 0} data-spawn-on-screen={simRef.current?.spawnedOnScreen ?? 0} data-hero-gold={hud.gold} data-hero-items={hud.inventory.length} data-hero-weapon={hud.weaponId} data-deaths={simRef.current?.save.deaths ?? 0} data-stash-count={simRef.current?.save.stashes?.length ?? 0} data-stash-x={nearestStashCoord(simRef.current, "x")} data-stash-y={nearestStashCoord(simRef.current, "y")} data-flee-x={simRef.current?.fleeGoal?.x ?? ""} data-flee-y={simRef.current?.fleeGoal?.y ?? ""}>
+    <main className={`game${lowPower ? " low-power" : ""}`} data-low-power={lowPower ? "yes" : "no"} data-inside={inside ? "yes" : "no"} data-place={place} data-hero-x={hud.x} data-hero-y={hud.y} data-hero-level={hud.level} data-hero-hp={hud.hp} data-hero-max-hp={hud.maxHp} data-fx-level={simRef.current?.fx.some((entry) => entry.kind === "level" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal={simRef.current?.fx.some((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400) ? "yes" : "no"} data-fx-heal-label={simRef.current?.fx.filter((entry) => entry.kind === "heal" && Date.now() - entry.at < 2400).at(-1)?.label ?? ""} data-mode={mode} data-engaged={engaged} data-shop={shop} data-shop-phase={shopPhase} data-shop-trade={shopTrade} data-shop-caption={shopCaption} data-shop-buys={simRef.current?.shopBuys ?? 0} data-shop-sell-buys={simRef.current?.shopSellBuys ?? 0} data-hero-kills={hud.kills} data-living-mobs={simRef.current?.monsters.filter((actor) => actor.alive).length ?? 0} data-onscreen-mobs={simRef.current ? simRef.current.monsters.filter((actor) => actor.alive && Math.abs(actor.x - hud.x) <= (simRef.current?.viewHalfW ?? 14) + 2.5 && Math.abs(actor.y - hud.y) <= (simRef.current?.viewHalfH ?? 16) + 2.5).length : 0} data-spawn-on-screen={simRef.current?.spawnedOnScreen ?? 0} data-hero-gold={hud.gold} data-hero-items={hud.inventory.length} data-hero-weapon={hud.weaponId} data-deaths={simRef.current?.save.deaths ?? 0} data-stash-count={simRef.current?.save.stashes?.length ?? 0} data-stash-x={nearestStashCoord(simRef.current, "x")} data-stash-y={nearestStashCoord(simRef.current, "y")} data-flee-x={simRef.current?.fleeGoal?.x ?? ""} data-flee-y={simRef.current?.fleeGoal?.y ?? ""} data-portal-phase={simRef.current?.save.portalRecovery?.phase ?? ""} data-portal-dest={simRef.current?.save.portalRecovery ? `${simRef.current.save.portalRecovery.destX},${simRef.current.save.portalRecovery.destY}` : ""} data-portal-origin={simRef.current?.save.portalRecovery ? `${simRef.current.save.portalRecovery.originX},${simRef.current.save.portalRecovery.originY}` : ""}>
       <div className="stage-full" ref={stageRef}>
         <canvas ref={canvasRef} className="world-canvas" width={1280} height={800} aria-label="World map" />
       </div>

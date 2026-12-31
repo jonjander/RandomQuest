@@ -53,7 +53,8 @@ function smartRun(seed: number, ticks: number) {
     stepSim(sim);
     const hero = sim.save.hero;
     const step = Math.abs(hero.x - before.x) + Math.abs(hero.y - before.y);
-    if (step > 2.15 && (sim.save.deaths ?? 0) === deathsBefore) randomStep = true;
+    const portaled = sim.save.log.slice(0, 6).some((line) => line.includes("steps through the portal"));
+    if (step > 2.15 && (sim.save.deaths ?? 0) === deathsBefore && !portaled) randomStep = true;
     if (!canStand(sim.world, hero.x, hero.y) || hasTree(sim.world, hero.x + 0.5, hero.y + 0.5)) throw new Error(`hero stood on a tree on seed ${seed}`);
     if (villageDistance(sim.world, hero.x, hero.y) > 16) {
       leftVillage = true;

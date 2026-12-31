@@ -13,6 +13,8 @@ import {
   isInsideHouse,
   tileAt,
   treeKind,
+  pathVillages,
+  portalOf,
   villageAt,
   type House,
   type WorldMap,
@@ -1282,6 +1284,18 @@ export function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, viewW: number
     });
   }
 
+  for (const village of pathVillages()) {
+    const portal = portalOf(village);
+    if (!isExplored(sim.explored, portal.x, portal.y) && !isExplored(sim.explored, village.x, village.y)) continue;
+    const sx = portal.x * TILE - camX;
+    const sy = portal.y * TILE - camY;
+    if (sx < -TILE || sy < -TILE || sx > worldViewW + TILE || sy > worldViewH + TILE) continue;
+    pieces.push({
+      depth: portal.y + 0.18,
+      draw: () => drawPortal(ctx, sx, sy, sim.tick),
+    });
+  }
+
   for (const stash of sim.save.stashes ?? []) {
     if (!isExplored(sim.explored, stash.x, stash.y)) continue;
     const sx = stash.x * TILE - camX;
@@ -1407,6 +1421,24 @@ function lifeFill(ratio: number, who: "hero" | "foe"): string {
   if (ratio <= 0.28) return "#d04040";
   if (ratio <= 0.55) return "#e0b040";
   return who === "hero" ? "#4caf62" : "#d06048";
+}
+
+function drawPortal(ctx: CanvasRenderingContext2D, sx: number, sy: number, tick: number): void {
+  const pulse = (tick % 24) / 24;
+  const glow = 0.28 + pulse * 0.22;
+  rect(ctx, sx + 1, sy + 13, 14, 3, "rgba(20,16,10,0.34)");
+  rect(ctx, sx + 2, sy + 4, 12, 10, "#3a342c");
+  rect(ctx, sx + 3, sy + 5, 10, 8, "#1a1420");
+  rect(ctx, sx + 4, sy + 6, 8, 6, `rgba(92, 48, 140, ${0.72 + glow * 0.2})`);
+  rect(ctx, sx + 5, sy + 7, 6, 4, `rgba(64, 168, 188, ${0.55 + glow})`);
+  px(ctx, sx + 7, sy + 8, "#e8d8ff");
+  px(ctx, sx + 8, sy + 9, "#9ef0ff");
+  rect(ctx, sx + 1, sy + 3, 3, 11, "#6d675c");
+  rect(ctx, sx + 12, sy + 3, 3, 11, "#6d675c");
+  rect(ctx, sx + 2, sy + 2, 12, 3, "#8d8678");
+  rect(ctx, sx + 3, sy + 1, 10, 2, "#c4a060");
+  px(ctx, sx + 4, sy + 2, "#7a4aa0");
+  px(ctx, sx + 11, sy + 2, "#3a8aa0");
 }
 
 function drawDeathStash(ctx: CanvasRenderingContext2D, sx: number, sy: number): void {
@@ -1743,6 +1775,24 @@ const FX_ICONS: Record<FxKind, string[]> = {
     "................",
     "................",
   ],
+  portal: [
+    "................",
+    ".....kkkkkk.....",
+    "....kvccccvk....",
+    "...kvcvccvcvk...",
+    "...kccvwwvcck...",
+    "...kcvwccwvck...",
+    "...kccvwwvcck...",
+    "...kvcvccvcvk...",
+    "....kvccccvk....",
+    ".....kkkkkk.....",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ],
 };
 
 const FX_SPARK: Record<FxKind, string[]> = {
@@ -1758,6 +1808,7 @@ const FX_SPARK: Record<FxKind, string[]> = {
   retreat: ["#c4a060", "#8a8174", "#e07030"],
   exp: ["#f0d878", "#fff1b0", "#e0b040"],
   shop: ["#e0b040", "#f0d878", "#c4a060"],
+  portal: ["#7a4aa0", "#7eb6cc", "#e8d8ff"],
 };
 
 function drawFloatingIcons(
@@ -2001,6 +2052,15 @@ export function drawMinimap(
       rect(ctx, x * scale, y * scale, scale, scale, color);
     }
   }
+  ctx.fillStyle = "#7a4aa0";
+  for (const village of pathVillages()) {
+    const portal = portalOf(village);
+    if (!isExplored(explored, portal.x, portal.y) && !isExplored(explored, village.x, village.y)) continue;
+    const px_ = portal.x - x0;
+    const py_ = portal.y - y0;
+    if (px_ < 0 || py_ < 0 || px_ >= span || py_ >= span) continue;
+    ctx.fillRect(px_ * scale, py_ * scale, 2, 2);
+  }
   ctx.fillStyle = "#e0b85a";
   for (const npc of wildNpcs(world)) {
     if (!isExplored(explored, npc.x, npc.y)) continue;
@@ -2053,6 +2113,20 @@ export function drawFullMap(ctx: CanvasRenderingContext2D, sim: Sim, camera: Map
       if (tile === 8) color = "#8a5a32";
       rect(ctx, sx, sy, Math.ceil(scale), Math.ceil(scale), color);
     }
+  }
+  for (const village of pathVillages()) {
+    const portal = portalOf(village);
+    if (!isExplored(sim.explored, portal.x, portal.y) && !isExplored(sim.explored, village.x, village.y)) continue;
+    const px_ = originX + portal.x * scale;
+    const py_ = originY + portal.y * scale;
+    rect(ctx, px_, py_, Math.max(3, scale - 1), Math.max(3, scale - 1), "#7a4aa0");
+    rect(ctx, px_ + 1, py_ + 1, Math.max(1, scale - 3), Math.max(1, scale - 3), "#7eb6cc");
+  }
+  for (const stash of sim.save.stashes ?? []) {
+    if (!isExplored(sim.explored, stash.x, stash.y)) continue;
+    const sx = originX + stash.x * scale;
+    const sy = originY + stash.y * scale;
+    rect(ctx, sx, sy, Math.max(3, scale - 1), Math.max(3, scale - 1), "#e0b040");
   }
   const drawn = heroDrawPos(sim);
   const hx = originX + drawn.x * scale;

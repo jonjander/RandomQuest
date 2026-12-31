@@ -118,6 +118,19 @@ export type DeathStash = {
   armorId: number | null;
 };
 
+export type PortalPhase = "seek" | "hunt" | "return";
+
+export type PortalRecovery = {
+  phase: PortalPhase;
+  destX: number;
+  destY: number;
+  originX: number;
+  originY: number;
+  stashX: number;
+  stashY: number;
+  huntFromKills?: number;
+};
+
 export type Hero = {
   name: string;
   race: RaceId;
@@ -154,6 +167,7 @@ export type SaveBlob = {
   clearedAreas?: Array<{ x: number; y: number; until: number }>;
   stashes?: DeathStash[];
   deaths?: number;
+  portalRecovery?: PortalRecovery | null;
   quests?: Quest[];
   questsDone?: number;
   foundVillages?: Array<{ x: number; y: number }>;
