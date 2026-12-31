@@ -294,17 +294,33 @@ function monstersNear(sim: Sim, x: number, y: number, range: number): MonsterAct
   return sim.monsters.filter((actor) => actor.alive && dist(actor.x, actor.y, x, y) <= range);
 }
 
+function monsterTooStrongForHero(sim: Sim, actor: MonsterActor): boolean {
+  const def = monsterDef(actor);
+  const level = hero(sim).level;
+  if (def.elite) return level < def.level + 1;
+  return def.level >= level + 2;
+}
+
+function heroStrongEnoughForStash(sim: Sim, stash: DeathStash, nearby: MonsterActor[]): boolean {
+  const h = hero(sim);
+  if (h.hp < h.maxHp * 0.42) return false;
+  if (h.weaponId <= 0 || h.inventory.length === 0) return false;
+  if (h.level < regionMobFloor(stash.x, stash.y)) return false;
+  if (nearby.some((actor) => monsterTooStrongForHero(sim, actor))) return false;
+  return true;
+}
+
 function stashTooDangerous(sim: Sim, stash: DeathStash): boolean {
   const h = hero(sim);
   if (h.hp < h.maxHp * 0.42) return true;
   const nearby = monstersNear(sim, stash.x, stash.y, STASH_DANGER_RANGE);
   const unarmed = h.weaponId <= 0 || h.inventory.length === 0;
   if (unarmed && nearby.length > 0) return true;
-  if (nearby.length >= 3) return true;
-  if (nearby.some((actor) => monsterDef(actor).level >= h.level + 2 || monsterDef(actor).elite)) return true;
+  if (nearby.some((actor) => monsterTooStrongForHero(sim, actor))) return true;
+  if (nearby.length >= 3 && !heroStrongEnoughForStash(sim, stash, nearby)) return true;
   const onPath = monstersNear(sim, h.x, h.y, unarmed ? 12 : 8);
   if (unarmed && onPath.length > 0 && dist(h.x, h.y, stash.x, stash.y) > 4) return true;
-  if (onPath.length >= 3 && dist(h.x, h.y, stash.x, stash.y) > 6) return true;
+  if (onPath.length >= 3 && dist(h.x, h.y, stash.x, stash.y) > 6 && !heroStrongEnoughForStash(sim, stash, onPath)) return true;
   return false;
 }
 
@@ -344,7 +360,7 @@ function canSafelyRecoverStash(sim: Sim, stash: DeathStash): boolean {
   const gap = dist(h.x, h.y, stash.x, stash.y);
   if (gap <= 56) return true;
   if (h.weaponId <= 0 || h.inventory.length === 0) return false;
-  if (h.level + 1 < regionMobFloor(stash.x, stash.y)) return false;
+  if (h.level < regionMobFloor(stash.x, stash.y)) return false;
   return true;
 }
 
@@ -532,6 +548,7 @@ function tryPickupStash(sim: Sim): boolean {
   for (let i = stashes.length - 1; i >= 0; i--) {
     const stash = stashes[i]!;
     if (dist(h.x, h.y, stash.x, stash.y) > STASH_PICKUP) continue;
+    if (stashTooDangerous(sim, stash)) continue;
     h.gold += stash.gold;
     stash.gold = 0;
     const leftover: InventorySlot[] = [];
@@ -789,10 +806,7 @@ function continuePortalRecovery(sim: Sim): boolean {
     return true;
   }
 
-  const hunted = (h.kills - (rec.huntFromKills ?? h.kills)) >= 3;
-  const healthy = h.hp > Math.max(4, Math.floor(h.maxHp * 0.45));
-  const armed = h.weaponId > 0;
-  if (rec.phase === "hunt" && (canSafelyRecoverStash(sim, stash) || (healthy && hunted && armed) || (healthy && hunted && h.gold <= 0 && !armed))) {
+  if (rec.phase === "hunt" && canSafelyRecoverStash(sim, stash) && !stashTooDangerous(sim, stash)) {
     rec.phase = "return";
     const line = `${h.name} is strong enough to reclaim the fallen belongings and seeks the portal back to ${originName}.`;
     if (sim.save.log[0] !== line) pushLog(sim, line);
@@ -996,6 +1010,7 @@ function refreshMonsters(sim: Sim): void {
     }
     const gap = Math.abs(actor.x - h.x) + Math.abs(actor.y - h.y);
     if (gap <= 56) return true;
+    if (stashList(sim).some((stash) => dist(actor.x, actor.y, stash.x, stash.y) <= STASH_DANGER_RANGE + 2)) return true;
     if (sim.targetKey === actor.key) return true;
     if (sim.engagedKeys.includes(actor.key)) return true;
     if (wanted !== null && monsterDef(actor).id === wanted && !sim.save.portalRecovery) return true;
